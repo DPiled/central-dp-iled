@@ -22577,5 +22577,637 @@ try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v=
 ]}); }catch(e){}
 </script>
 
+<script>
+/* ================= v134 · CACHÊ: AJUSTAR VALOR · EXCLUSÃO LIMPA · FALTA LIBERAR POR EMPRESA · OP SEPARADA POR EMPRESA =================
+   1) 🔧 Ajustar cachê (por pessoa e mês): mostra TODOS os lançamentos que somam no cachê da pessoa
+      (cada OP e cada ✍️ lançamento sem OP), deixa ✏️ corrigir o valor, 🗑 tirar o lançamento,
+      apagar nota repetida e voltar a nota para o A fazer. Abre pelo ✏️ da linha no A fazer,
+      pelo aviso "já tem R$ … · este valor soma" do lançamento sem OP e pelo quadro "Falta liberar".
+   2) Excluir nota de cachê (Histórico) agora tira a nota também dos lançamentos/OPs do mês.
+      Antes a nota sumia, mas o lançamento continuava gravado e voltava a SOMAR no próximo lançamento
+      (era o caso do CARLOS ANDRE: 6 lançamentos sem OP somando R$ 9.220,00).
+      Lançamentos antigos cuja nota foi apagada ("órfãos") deixam de somar e podem ser limpos.
+   3) 💰 Falta liberar: total das OPs do mês × liberado ao Financeiro, por empresa, com a lista de
+      quem ainda não foi liberado (no A fazer e nas Ordens de Pagamento).
+   4) 📥 OP separada por empresa: a conferência da OP antes de gravar e o cartão da OP mostram as
+      pessoas agrupadas pela empresa pagadora (a da ficha), com subtotal de cada empresa.
+   5) 👥 Colaboradores: a ficha sempre fecha (✕, Esc ou clique fora), mesmo se algum pedaço da tela der erro. */
+
+/* ---------- utilidades ---------- */
+function cxaR2(v){ return Math.round((+v||0)*100)/100; }
+function cxaEmpDe(pid,item){ var p=pid?(nmPrest(pid)||{}):{}; return p.empresa_id||(item&&item.empresa_id)||''; }
+function cxaEmpNome(id){ return id?((((NM.dados||{}).emp||{})[id]||{}).nome||'Empresa não encontrada'):'Sem empresa na ficha'; }
+function cxaQuem(){ return (typeof EU!=='undefined'&&EU&&EU.nome)||''; }
+function cxaEhManual(o){ return /^MANUAL-/.test(String((o&&(o.numero||o.id))||'')); }
+function cxaStatus(n){
+  if(!n) return {k:'sem',t:'sem nota',c:'no'};
+  if(n.status==='paga') return {k:'lib',t:'💸 paga',c:'ok'};
+  if(n.status==='enviada') return {k:'lib',t:'🔔 liberado ao Financeiro',c:'ok'};
+  if(n.numero&&n.numero!=='RECIBO') return {k:'pronto',t:'✅ NF '+n.numero+' · pronto p/ liberar',c:'w'};
+  if(n.numero==='RECIBO') return {k:'pronto',t:'✅ recibo · pronto p/ liberar',c:'w'};
+  if(n.status==='emitida') return {k:'pronto',t:'✅ recebida · pronto p/ liberar',c:'w'};
+  var rc=(typeof recDaNota==='function')?recDaNota(n.id):null;
+  if(rc&&rc.assinadoEm) return {k:'pronto',t:'✅ recibo assinado · pronto p/ liberar',c:'w'};
+  if(rc||((NM.semNF||{})[n.colaborador_id])) return {k:'recibo',t:'🧾 recibo para assinar',c:'w'};
+  return {k:'cobrar',t:'⏳ aguardando a NF',c:'w'};
+}
+
+/* =====================================================================
+   1) 🔧 AJUSTAR CACHÊ DA PESSOA NO MÊS
+   ===================================================================== */
+var CXA={pid:'',M:'',ops:[],notas:[],ed:{},tira:{},apaga:{},volta:'',carregando:false};
+function cxaAbrir(pid,M){
+  if(typeof nfVeValor==='function'&&!nfVeValor()){ aviso('Ajustar valores de cachê é só de quem tem a permissão de valores das Notas fiscais.',true); return; }
+  if(!pid||!/^\d{4}-\d{2}$/.test(M||'')){ aviso('Escolha a pessoa e o mês.'); return; }
+  CXA={pid:pid,M:M,ops:[],notas:[],ed:{},tira:{},apaga:{},volta:'',carregando:true};
+  cxaDesenhar();
+  Promise.all([
+    sb.from('nf_ordens_pagamento').select('*').eq('mes_referencia',M),
+    sb.from('nf_notas').select(NM_COLS).eq('tipo','cache').eq('mes_referencia',M).eq('colaborador_id',pid)
+  ]).then(function(rs){
+    if(rs[0].error||rs[1].error) throw 0;
+    CXA.ops=rs[0].data||[]; CXA.notas=rs[1].data||[]; CXA.carregando=false;
+    // órfãos já vêm marcados para sair
+    cxaEntradas().forEach(function(x){ if(x.orfa&&x.manual) CXA.tira[x.k]=1; });
+    cxaDesenhar();
+  }).catch(function(){ CXA.carregando=false; CXA.erro=true; cxaDesenhar(); });
+}
+function cxaFechar(){ var o=el('cxaOv'); if(o) o.classList.remove('on'); }
+function cxaEntradas(){
+  var L=[], ids={}; CXA.notas.forEach(function(n){ ids[n.id]=1; });
+  CXA.ops.forEach(function(o){ (o.itens||[]).forEach(function(i,idx){
+    if(i.colaborador_id!==CXA.pid||i.ignorar) return;
+    L.push({k:o.id+'#'+idx,o:o,idx:idx,i:i,manual:cxaEhManual(o),orfa:!!(i.nota_id&&!ids[i.nota_id]),valor:cxaR2(i.valor)});
+  }); });
+  L.sort(function(a,b){ return String(a.o.importada_em||'').localeCompare(String(b.o.importada_em||''))||String(a.o.numero).localeCompare(String(b.o.numero)); });
+  return L;
+}
+function cxaNotaPrincipal(){
+  if(!CXA.notas.length) return null;
+  var ref={}; cxaEntradas().forEach(function(x){ if(x.i.nota_id) ref[x.i.nota_id]=(ref[x.i.nota_id]||0)+1; });
+  var rank=function(n){ return n.status==='paga'?4:(n.status==='enviada'?3:(n.numero?2:1)); };
+  return CXA.notas.slice().sort(function(a,b){ return (ref[b.id]||0)-(ref[a.id]||0)||rank(b)-rank(a); })[0];
+}
+function cxaValorDe(x){ return CXA.ed[x.k]!=null?cxmNum(CXA.ed[x.k]):x.valor; }
+function cxaTotal(){ return cxaR2(cxaEntradas().filter(function(x){ return !CXA.tira[x.k]; }).reduce(function(a,x){ return a+cxaValorDe(x); },0)); }
+function cxaDesenhar(){
+  var ov=el('cxaOv'); if(!ov){ ov=document.createElement('div'); ov.id='cxaOv'; ov.className='rec-ov'; document.body.appendChild(ov); ov.addEventListener('click',function(e){ if(e.target===ov) cxaFechar(); }); }
+  var e=esc, R=moedaBR, p=nmPrest(CXA.pid)||{}, M=CXA.M;
+  var h='<div class="rec-box cxa-box" role="dialog" aria-label="Ajustar cachê"><div class="rec-hd"><div><b>🔧 Ajustar cachê · '+e(p.nome||'—')+'</b><small>'+e(nomeMes(M))+' · '+e(cxaEmpNome(cxaEmpDe(CXA.pid)))+
+    ((typeof cxEhCLT==='function'&&cxEhCLT(CXA.pid))?' · 🏷️ CLT':'')+' · tudo o que soma no cachê dela(e) neste mês</small></div><button type="button" class="rec-x" onclick="cxaFechar()">✕</button></div><div class="rec-bd">';
+  if(CXA.carregando){ ov.innerHTML=h+'<div class="cxa-vz">Carregando os lançamentos…</div></div></div>'; ov.classList.add('on'); return; }
+  if(CXA.erro){ ov.innerHTML=h+'<div class="cxa-vz">Não consegui ler agora. Verifique a internet e abra de novo.</div></div></div>'; ov.classList.add('on'); return; }
+  var L=cxaEntradas(), N=cxaNotaPrincipal(), tot=cxaTotal(), st=cxaStatus(N);
+  var orf=L.filter(function(x){ return x.orfa; });
+  if(orf.length) h+='<div class="nm2-alerta">🧹 <span><b>'+orf.length+' lançamento(s) cuja nota já foi apagada</b> ('+e(orf.map(function(x){ return x.o.numero; }).join(', '))+'). Eles continuavam somando no valor. Já deixei marcados para <b>sair</b> — confira e salve.</span></div>';
+  h+='<div class="cxa-tb"><div class="cxa-r cxa-h"><span>Origem</span><span>Evento / grupo</span><span class="r">Valor</span><span></span></div>';
+  if(!L.length) h+='<div class="cxa-vz">Nenhum lançamento desta pessoa em '+e(nomeMes(M).toLowerCase())+'.</div>';
+  L.forEach(function(x){
+    var fora=!!CXA.tira[x.k], v=cxaValorDe(x), orig=x.i.valor_op!=null?+x.i.valor_op:null;
+    var tag=x.manual?'<i class="cxa-tg m">✍️ sem OP</i>':'<i class="cxa-tg op">📥 OP</i>';
+    h+='<div class="cxa-r'+(fora?' fora':'')+(x.orfa?' orf':'')+'"><span class="cxa-o"><b>'+e(x.o.numero)+'</b>'+tag+'<small>'+(x.manual?'lançado':'importada')+' em '+e(nm2Br(x.o.importada_em||x.o.emitida_em))+(x.orfa?' · <em>nota apagada</em>':'')+'</small></span>'+
+      '<span class="cxa-g">'+e(x.i.grupo||'—')+(x.i.nome&&chaveNome(x.i.nome)!==chaveNome(p.nome||'')?'<small>na OP: '+e(x.i.nome)+'</small>':'')+'</span>'+
+      '<span class="r cxa-v"><span class="nm-money"><em>R$</em><input class="nm-in" inputmode="decimal" value="'+e(nmMoeda(v))+'"'+(fora?' disabled':'')+' oninput="CXA.ed[\''+x.k+'\']=this.value;cxaTot()" onblur="var v=cxmNum(this.value);this.value=nmMoeda(v);CXA.ed[\''+x.k+'\']=this.value;cxaTot()"></span>'+
+        ((orig!=null&&Math.abs(orig-v)>=0.01)?'<small>na OP: '+R(orig)+'</small>':((CXA.ed[x.k]!=null&&Math.abs(cxaValorDe(x)-x.valor)>=0.01)?'<small>era '+R(x.valor)+'</small>':''))+'</span>'+
+      '<span><button type="button" class="nm2-b '+(fora?'':'ghost ')+'sm" onclick="cxaTirar(\''+x.k+'\')">'+(fora?'↩ Manter':'🗑 Tirar')+'</button></span></div>';
+  });
+  h+='</div>';
+  // a nota do mês
+  h+='<div class="cxa-nota"><div class="cxa-nh"><b>🧾 Nota de cachê do mês</b>';
+  if(N){
+    var dif=Math.abs((parseFloat(N.valor)||0)-tot)>=0.01;
+    h+='<span class="cxa-st c-'+st.c+'">'+e(st.t)+'</span><span>na nota: <b>'+R(parseFloat(N.valor)||0)+'</b>'+(dif?' → vai para <b class="cxa-nv">'+R(tot)+'</b>':' ✓')+'</span></div>';
+    if(N.travado) h+='<p class="cxa-p no">🔒 Esta nota está travada: o valor dela não muda por aqui.</p>';
+    var lib=N.status==='enviada'||N.status==='paga', temN=!!N.numero;
+    if(lib||temN){
+      var op=function(k,t,sub){ return '<label class="cxa-op'+(CXA.volta===k?' on':'')+'"><input type="radio" name="cxaV"'+(CXA.volta===k?' checked':'')+' onchange="CXA.volta=\''+k+'\';cxaDesenhar()"> <span><b>'+t+'</b><small>'+sub+'</small></span></label>'; };
+      h+='<div class="cxa-ops">'+op('','Deixar como está',lib?'continua como liberado ao Financeiro':'continua com a NF/recibo registrado')+
+        (lib?op('pronto','Voltar para o A fazer · Pronto para liberar','mantém o nº da NF/recibo · você libera de novo com o valor certo'):'')+
+        op('cobrar','Voltar para o A fazer · Cobrar NF','apaga o nº da NF e a emissão · começa de novo')+'</div>';
+      if(lib&&dif&&!CXA.volta) h+='<p class="cxa-p w">⚠️ Ela(e) já foi liberada(o) ao Financeiro com '+R(parseFloat(N.valor)||0)+'. Se o valor mudou, escolha “Voltar para o A fazer” para liberar de novo.</p>';
+    }
+    var dup=CXA.notas.filter(function(n){ return n.id!==N.id; });
+    if(dup.length) h+='<div class="cxa-dup"><b>⚠️ '+dup.length+' nota(s) repetida(s) neste mês</b>'+dup.map(function(n){ var s=cxaStatus(n);
+      return '<label class="cxa-op'+(CXA.apaga[n.id]?' on':'')+'"><input type="checkbox"'+(CXA.apaga[n.id]?' checked':'')+(n.travado?' disabled':'')+' onchange="if(this.checked)CXA.apaga[\''+n.id+'\']=1;else delete CXA.apaga[\''+n.id+'\'];cxaDesenhar()"> <span><b>Apagar · '+R(parseFloat(n.valor)||0)+'</b><small>'+e(s.t)+(n.travado?' · 🔒 travada':'')+'</small></span></label>'; }).join('')+'</div>';
+  } else {
+    h+='<span class="cxa-st c-no">sem nota</span></div>'+(tot>0?'<p class="cxa-p">Ao salvar, crio a nota de cachê de '+e(nomeMes(M).toLowerCase())+' com '+R(tot)+'.</p>':'');
+  }
+  h+='</div></div><div class="rec-ft cxm-ft"><div class="cxm-tot"><small>Cachê certo do mês</small><b id="cxaTot">'+R(tot)+'</b></div>'+
+    '<button type="button" class="nm2-b ghost" onclick="cxaFechar()">Cancelar</button><button type="button" class="nm2-b pri" onclick="cxaSalvar()">💾 Salvar e acertar a nota</button></div></div>';
+  ov.innerHTML=h; ov.classList.add('on');
+}
+function cxaTot(){ var b=el('cxaTot'); if(b) b.textContent=moedaBR(cxaTotal()); }
+function cxaTirar(k){ if(CXA.tira[k]) delete CXA.tira[k]; else CXA.tira[k]=1; cxaDesenhar(); }
+function cxaSalvar(){
+  var L=cxaEntradas(), N=cxaNotaPrincipal(), tot=cxaTotal(), R=moedaBR, quem=cxaQuem(), agora=new Date().toISOString();
+  var mud=L.filter(function(x){ return CXA.tira[x.k]||Math.abs(cxaValorDe(x)-x.valor)>=0.01; });
+  var mudaNota=N&&!N.travado&&Math.abs((parseFloat(N.valor)||0)-tot)>=0.01;
+  var apagar=Object.keys(CXA.apaga);
+  if(!mud.length&&!mudaNota&&!CXA.volta&&!apagar.length&&!(!N&&tot>0)){ aviso('Nada mudou.'); return; }
+  if(N&&N.travado&&(mud.length||CXA.volta)){ aviso('A nota deste mês está travada: destrave no sistema de Notas antes de ajustar.',true); return; }
+  var linhas=[];
+  mud.forEach(function(x){ linhas.push(CXA.tira[x.k]?'🗑 tirar '+x.o.numero+' ('+R(x.valor)+')':'✏️ '+x.o.numero+': '+R(x.valor)+' → '+R(cxaValorDe(x))); });
+  if(apagar.length) linhas.push('🗑 apagar '+apagar.length+' nota(s) repetida(s)');
+  if(N&&!N.travado) linhas.push('🧾 nota do mês: '+R(parseFloat(N.valor)||0)+' → '+R(tot)+(CXA.volta==='pronto'?' · volta para Pronto para liberar':(CXA.volta==='cobrar'?' · volta para Cobrar NF':'')));
+  if(!N&&tot>0) linhas.push('🧾 cria a nota do mês com '+R(tot));
+  if(N&&!N.travado&&tot<=0) linhas.push('🧾 a nota do mês fica sem valor e é apagada');
+  dialogo('Confirmar o ajuste do cachê de '+nomeCurto(nmPrest(CXA.pid).nome||'')+' ('+nomeMes(CXA.M).toLowerCase()+')?\n\n'+linhas.join('\n'),{sim:function(){
+    var passo=Promise.resolve(), porOp={};
+    L.forEach(function(x){ (porOp[x.o.id]=porOp[x.o.id]||{o:x.o,xs:[]}).xs.push(x); });
+    // 1) lançamentos / OPs
+    Object.keys(porOp).forEach(function(id){
+      var g=porOp[id], o=g.o, mexe=g.xs.some(function(x){ return CXA.tira[x.k]||Math.abs(cxaValorDe(x)-x.valor)>=0.01||(N&&x.i.nota_id!==N.id&&!CXA.tira[x.k]); });
+      if(!mexe) return;
+      var tirar={}, nova=[];
+      g.xs.forEach(function(x){ if(CXA.tira[x.k]) tirar[x.idx]=1; });
+      (o.itens||[]).forEach(function(i,idx){
+        if(tirar[idx]) return;
+        var x=g.xs.find(function(y){ return y.idx===idx; });
+        if(x){ var v=cxaValorDe(x), c=Object.assign({},i);
+          if(Math.abs(v-x.valor)>=0.01){ if(c.valor_op==null) c.valor_op=x.valor; c.valor=v; c.ajustado_em=agora; c.ajustado_por=quem; }
+          if(N) c.nota_id=N.id;
+          nova.push(c); }
+        else nova.push(i);
+      });
+      passo=passo.then(function(){
+        if(!nova.length) return sb.from('nf_ordens_pagamento').delete().eq('id',id).then(function(r){ if(r&&r.error) throw r.error; });
+        var t=cxaR2(nova.reduce(function(a,i){ return a+(+i.valor||0); },0)), pat={itens:nova,total:t,atualizado_em:agora};
+        return sb.from('nf_ordens_pagamento').update(pat).eq('id',id).then(function(r){ if(r&&r.error) throw r.error; });
+      });
+    });
+    // 2) notas repetidas
+    if(apagar.length) passo=passo.then(function(){ return sb.from('nf_notas').delete().in('id',apagar).then(function(r){ if(r&&r.error) throw r.error; }); });
+    // 3) a nota do mês
+    passo=passo.then(function(){
+      if(N&&!N.travado){
+        if(tot<=0) return sb.from('nf_notas').delete().eq('id',N.id).then(function(r){ if(r&&r.error) throw r.error; });
+        var pat={valor:tot};
+        if(CXA.volta==='pronto'){ pat.status='pendente'; pat.data_envio=null; pat.data_pagamento=null; }
+        if(CXA.volta==='cobrar'){ pat.status='pendente'; pat.numero=null; pat.data_emissao=null; pat.data_envio=null; pat.data_pagamento=null; }
+        return sb.from('nf_notas').update(pat).eq('id',N.id).then(function(r){ if(r&&r.error) throw r.error; });
+      }
+      if(!N&&tot>0){
+        var p=nmPrest(CXA.pid)||{}, fica=L.filter(function(x){ return !CXA.tira[x.k]; }), nid=nmId();
+        var nn={id:nid,colaborador_id:CXA.pid,tipo:'cache',mes_referencia:CXA.M,numero:null,data_emissao:null,data_envio:null,data_vencimento:opVencOP(CXA.M,p.dia_cache||1,hoje()),
+          valor:tot,status:'pendente',data_pagamento:null,obs:'Gerada pela '+(fica[0]?fica[0].o.numero:'ajuste'),descricao:(NM.desc||{})[CXA.pid]||null,pdf_base64:null,pdf_nome:null,travado:false};
+        return sb.from('nf_notas').insert(nn).then(function(r){ if(r&&r.error) throw r.error;
+          // liga os lançamentos à nota nova
+          var ps=[]; Object.keys(porOp).forEach(function(id){ var o=porOp[id].o;
+            ps.push(sb.from('nf_ordens_pagamento').select('itens').eq('id',id).maybeSingle().then(function(q){ if(!q||!q.data) return; var it=(q.data.itens||[]).map(function(i){ return i.colaborador_id===CXA.pid&&!i.ignorar?Object.assign({},i,{nota_id:nid}):i; });
+              return sb.from('nf_ordens_pagamento').update({itens:it}).eq('id',id); })); });
+          return Promise.all(ps); });
+      }
+    });
+    passo.then(function(){
+      cxaFechar(); aviso('✅ Cachê de '+nomeCurto(nmPrest(CXA.pid).nome||'')+' acertado: '+R(tot)+'.');
+      cxaRecarregar();
+    }).catch(function(e){ aviso('Não consegui salvar tudo agora'+(e&&e.message?' ('+e.message+')':'')+'. Abra de novo e confira.',true); cxaRecarregar(); });
+  }});
+}
+// depois de qualquer ajuste: relê notas, OPs e o quadro "falta liberar"
+function cxaRecarregar(){
+  CXL.cache={};
+  try{ OP.carregado=false; OP._pess=null; }catch(e){}
+  try{ opCarregar(); }catch(e){}
+  try{ carregarNotasMes(); }catch(e){}
+  var n=0, iv=setInterval(function(){ if((OP.carregado&&!OP.carregando)||n++>50){ clearInterval(iv); try{ var c=el('cxmOv'); if(c&&c.classList.contains('on')) cxmDesenhar(); }catch(e){} try{ if(el('cxfOv')&&el('cxfOv').classList.contains('on')) cxfAbrir(CXF.M); }catch(e){} } },200);
+}
+
+/* "já tem R$ … · este valor soma": lançamentos com nota apagada não somam mais + botão para ver e corrigir */
+cxmJaTem=function(pid,M){
+  var v=0, nums=[], orf=0, orfN=[];
+  (OP.lista||[]).forEach(function(o){ if(o.mes_referencia!==M||o.id===CXM.editando) return;
+    (o.itens||[]).forEach(function(i){ if(i.colaborador_id!==pid||i.ignorar) return;
+      var morta=!!(i.nota_id&&OP.carregado&&!OP.notas[i.nota_id]&&!(typeof nmNota==='function'&&nmNota(i.nota_id)));
+      if(morta&&cxaEhManual(o)){ orf+=+i.valor||0; if(orfN.indexOf(o.numero)<0) orfN.push(o.numero); return; }
+      v+=+i.valor||0; if(nums.indexOf(o.numero)<0) nums.push(o.numero); }); });
+  var nota=null; try{ nota=(NM.dados.abertas||[]).concat(NM.dados.pagas||[]).filter(function(n){ return n.tipo==='cache'&&n.colaborador_id===pid&&(''+n.mes_referencia).slice(0,7)===M; })[0]||null; }catch(e){}
+  return {v:cxaR2(v),nums:nums,nota:nota,orf:cxaR2(orf),orfN:orfN};
+};
+(function(){
+  var _inf=cxmInfo; cxmInfo=function(l,i){
+    var h=_inf.apply(this,arguments), pid=cxmPid(l), M=CXM.M;
+    if(!pid||!/^\d{4}-\d{2}$/.test(M||'')) return h;
+    var j=cxmJaTem(pid,M), bt=' <button type="button" class="cxa-lk" onclick="cxaAbrir(\''+pid+'\',\''+M+'\')">🔧 ver e corrigir</button>';
+    if(j.v>0) h=h.replace(/(· este valor <b>soma<\/b>)(<\/span>)/,'$1'+bt+'$2');
+    if(j.orf>0) h=(h||'<div class="cxm-inf"></div>').replace(/<\/div>$/,'<span class="w">🧹 '+moedaBR(j.orf)+' de lançamento(s) cuja nota foi apagada ('+esc(j.orfN.join(', '))+') · <b>não somam</b>'+(j.v>0?'':bt)+'</span></div>');
+    if(j.nota&&(j.nota.status==='enviada'||j.nota.status==='paga')&&j.v<=0&&!j.orf) h=(h||'<div class="cxm-inf"></div>').replace(/<\/div>$/,'<span class="w">ℹ️ já existe nota de cachê liberada neste mês'+bt+'</span></div>');
+    return h;
+  };
+})();
+
+/* ✏️ na linha do A fazer (cachê) */
+(function(){
+  var _al=afLinha; afLinha=function(n,fila){
+    var h=_al.apply(this,arguments);
+    if(n&&n.tipo==='cache'&&(typeof nfVeValor!=='function'||nfVeValor()))
+      h=h.replace('<span class="af-ac">','<span class="af-ac"><button type="button" class="nm2-b ghost sm cxa-ed" title="Ajustar o valor / ver os lançamentos que somam" onclick="cxaAbrir(\''+n.colaborador_id+'\',\''+(''+n.mes_referencia).slice(0,7)+'\')">✏️</button>');
+    return h;
+  };
+})();
+
+/* =====================================================================
+   2) EXCLUIR NOTA DE CACHÊ = TIRAR TAMBÉM DOS LANÇAMENTOS / OPs
+   ===================================================================== */
+// lançamento sem OP: o item sai (e o lançamento some se ficar vazio). OP de verdade: o item fica, só perde a nota.
+function cxaDesligarNotas(ns){
+  var cs=(ns||[]).filter(function(n){ return n&&n.tipo==='cache'; }); if(!cs.length) return Promise.resolve(0);
+  var ids={}, ms=[]; cs.forEach(function(n){ ids[n.id]=1; var m=(''+n.mes_referencia).slice(0,7); if(ms.indexOf(m)<0) ms.push(m); });
+  return sb.from('nf_ordens_pagamento').select('*').in('mes_referencia',ms).then(function(r){
+    if(r.error) throw r.error; var ps=[], mex=0;
+    (r.data||[]).forEach(function(o){
+      var it=o.itens||[]; if(!it.some(function(i){ return i.nota_id&&ids[i.nota_id]; })) return; mex++;
+      var nova=cxaEhManual(o)?it.filter(function(i){ return !(i.nota_id&&ids[i.nota_id]); }):it.map(function(i){ return i.nota_id&&ids[i.nota_id]?Object.assign({},i,{nota_id:null}):i; });
+      if(!nova.length) ps.push(sb.from('nf_ordens_pagamento').delete().eq('id',o.id));
+      else ps.push(sb.from('nf_ordens_pagamento').update({itens:nova,total:cxaR2(nova.reduce(function(a,i){ return a+(+i.valor||0); },0)),atualizado_em:new Date().toISOString()}).eq('id',o.id));
+    });
+    return Promise.all(ps).then(function(rs){ rs.forEach(function(x){ if(x&&x.error) throw x.error; }); return mex; });
+  });
+}
+(function(){
+  var _hl=hiLote; hiLote=function(acao){
+    if(acao!=='excluir') return _hl.apply(this,arguments);
+    var ids=Object.keys(HI.sel), ns=ids.map(function(id){ return HI.dados.find(function(x){ return x.id===id; }); }).filter(function(n){ return n&&!n.travado; });
+    if(!ns.length){ aviso('Nenhuma nota selecionada (travadas não entram).'); return; }
+    var nc=ns.filter(function(n){ return n.tipo==='cache'; }).length;
+    dialogo('EXCLUIR '+ns.length+' nota(s)? Antes eu baixo uma cópia de todas as notas no seu computador. Não dá para desfazer pela tela.'+
+      (nc?'\n\n🎤 '+nc+' nota(s) de cachê: saem também dos lançamentos sem OP do mês, para o valor não voltar a somar.':''),{sim:function(){
+      LP.dados=HI.dados;
+      lpCopia().then(function(){ return cxaDesligarNotas(ns); }).then(function(){
+        return sb.from('nf_notas').delete().in('id',ns.map(function(n){ return n.id; })).then(function(r){ if(r.error) throw r.error; });
+      }).then(function(){
+        var del={}; ns.forEach(function(n){ del[n.id]=1; }); HI.dados=HI.dados.filter(function(x){ return !del[x.id]; }); LP.dados=HI.dados; HI.sel={};
+        aviso('✅ '+ns.length+' nota(s) excluída(s).'); CXL.cache={}; try{ OP.carregado=false; }catch(e){} desenharNotasMes(); lpAtualizarTelas();
+      }).catch(function(){ aviso('Não consegui excluir agora. Tente de novo.',true); desenharNotasMes(); });
+    }});
+  };
+})();
+
+/* lançamento sem OP / OP nova: antes de gravar, tira os lançamentos antigos cuja nota foi apagada (senão eles somam) */
+(function(){
+  var _imp=opImportar; opImportar=function(){
+    var self=this, a=arguments, O=OP.lida;
+    if(!O||!O.R||!O.R.fim||!O.linhas||O.__orfOk||O.linhas.some(function(L){ return !opResolvida(L); })) return _imp.apply(self,a);
+    var M=O.R.fim.slice(0,7), pids={};
+    O.linhas.forEach(function(L){ if(L.sel&&L.sel.slice(0,2)==='p:') pids[L.sel.slice(2)]=1; });
+    var cand=[], nids=[];
+    (OP.lista||[]).forEach(function(o){ if(o.mes_referencia!==M||o.id===O.R.numero||!cxaEhManual(o)) return;
+      (o.itens||[]).forEach(function(i){ if(i.nota_id&&pids[i.colaborador_id]){ cand.push({o:o,i:i}); nids.push(i.nota_id); } }); });
+    if(!cand.length){ O.__orfOk=true; return _imp.apply(self,a); }
+    sb.from('nf_notas').select('id').in('id',nids).then(function(r){
+      if(r.error) throw r.error; var vivo={}; (r.data||[]).forEach(function(n){ vivo[n.id]=1; });
+      var orf=cand.filter(function(x){ return !vivo[x.i.nota_id]; });
+      O.__orfOk=true;
+      if(!orf.length) return _imp.apply(self,a);
+      var tx=orf.map(function(x){ return '• '+nomeCurto(nmPrest(x.i.colaborador_id).nome||x.i.nome)+' · '+x.o.numero+' · '+moedaBR(+x.i.valor||0); }).join('\n');
+      dialogo('Achei '+orf.length+' lançamento(s) antigo(s) cuja nota já foi apagada e que iam SOMAR de novo neste valor:\n\n'+tx+'\n\nVou tirar esses lançamentos antes de gravar. Ok?',{sim:function(){
+        var por={}; orf.forEach(function(x){ (por[x.o.id]=por[x.o.id]||{o:x.o,ids:{}}).ids[x.i.nota_id]=1; });
+        Promise.all(Object.keys(por).map(function(id){ var g=por[id], nova=(g.o.itens||[]).filter(function(i){ return !(i.nota_id&&g.ids[i.nota_id]&&pids[i.colaborador_id]); });
+          if(!nova.length) return sb.from('nf_ordens_pagamento').delete().eq('id',id).then(function(q){ if(q&&q.error) throw q.error; OP.lista=OP.lista.filter(function(o){ return o.id!==id; }); });
+          var t=cxaR2(nova.reduce(function(s,i){ return s+(+i.valor||0); },0));
+          return sb.from('nf_ordens_pagamento').update({itens:nova,total:t,atualizado_em:new Date().toISOString()}).eq('id',id).then(function(q){ if(q&&q.error) throw q.error; g.o.itens=nova; g.o.total=t; });
+        })).then(function(){ aviso('🧹 Lançamentos antigos tirados · gravando…'); _imp.apply(self,a); })
+          .catch(function(){ O.__orfOk=false; aviso('Não consegui tirar os lançamentos antigos. Nada foi gravado; tente de novo.',true); });
+      },nao:function(){ O.__orfOk=false; aviso('Nada foi gravado.'); }});
+    }).catch(function(){ O.__orfOk=true; _imp.apply(self,a); });
+  };
+})();
+
+/* =====================================================================
+   3) 💰 FALTA LIBERAR · total das OPs do mês × liberado, por empresa
+   ===================================================================== */
+var CXL={M:'',cache:{},aberto:false};
+function cxlMes(){ return CXL.M||cxMesTrab(); }
+function cxlCarregar(M){
+  var c=CXL.cache[M]; if(c&&(c.ok||c.p)&&Date.now()-c.t<45000) return c.p;
+  var x={t:Date.now(),ok:false}; CXL.cache[M]=x;
+  x.p=Promise.all([
+    sb.from('nf_ordens_pagamento').select('id,numero,itens,mes_referencia,total,importada_em').eq('mes_referencia',M),
+    sb.from('nf_notas').select(NM_COLS).eq('tipo','cache').eq('mes_referencia',M)
+  ]).then(function(rs){ if(rs[0].error||rs[1].error) throw 0; x.ops=rs[0].data||[]; x.notas=rs[1].data||[]; x.ok=true; x.t=Date.now(); return x; },
+    function(){ x.erro=true; x.ok=true; return x; });
+  return x.p;
+}
+function cxlCalc(M){
+  var d=CXL.cache[M]; if(!d||!d.ok||d.erro) return null;
+  var notaIds={}; d.notas.forEach(function(n){ notaIds[n.id]=n; });
+  var por={}, semV=[], fora=[], orf=[];
+  d.ops.forEach(function(o){ (o.itens||[]).forEach(function(i){
+    var v=+i.valor||0;
+    if(i.ignorar){ fora.push({nome:i.nome,v:v,op:o.numero}); return; }
+    if(!i.colaborador_id){ semV.push({nome:i.nome,v:v,op:o.numero,emp:i.empresa_id||''}); return; }
+    if(i.nota_id&&!notaIds[i.nota_id]&&cxaEhManual(o)){ orf.push({pid:i.colaborador_id,nome:i.nome,v:v,op:o.numero}); return; }
+    var x=por[i.colaborador_id]=por[i.colaborador_id]||{pid:i.colaborador_id,nome:(nmPrest(i.colaborador_id)||{}).nome||i.nome,emp:cxaEmpDe(i.colaborador_id,i),v:0,ops:[]};
+    x.v+=v; if(x.ops.indexOf(o.numero)<0) x.ops.push(o.numero);
+  }); });
+  var rank=function(n){ return n.status==='paga'?4:(n.status==='enviada'?3:(n.numero?2:1)); };
+  var L=Object.keys(por).map(function(k){ var x=por[k]; x.v=cxaR2(x.v);
+    var ns=d.notas.filter(function(n){ return n.colaborador_id===k; }).sort(function(a,b){ return rank(b)-rank(a); });
+    x.nota=ns[0]||null; x.dup=ns.length>1; x.st=cxaStatus(x.nota); x.lib=x.st.k==='lib';
+    x.difNota=x.nota&&Math.abs((parseFloat(x.nota.valor)||0)-x.v)>=0.01; return x; });
+  var E={}, tot={v:0,lib:0,falta:0,n:0,nf:0};
+  var addE=function(id){ return E[id]=E[id]||{id:id,nome:cxaEmpNome(id),v:0,lib:0,falta:0,n:0,nf:0,pend:[]}; };
+  L.forEach(function(x){ var e=addE(x.emp); e.v+=x.v; e.n++; tot.v+=x.v; tot.n++;
+    if(x.lib){ e.lib+=x.v; tot.lib+=x.v; } else { e.falta+=x.v; e.nf++; tot.falta+=x.v; tot.nf++; e.pend.push(x); } });
+  semV.forEach(function(s){ var e=addE(s.emp); e.v+=s.v; e.falta+=s.v; e.nf++; tot.v+=s.v; tot.falta+=s.v; tot.nf++; e.pend.push({nome:s.nome,v:s.v,semV:true,ops:[s.op],st:{t:'⚠ sem pessoa vinculada',c:'no'}}); });
+  var Es=Object.keys(E).map(function(k){ var e=E[k]; ['v','lib','falta'].forEach(function(f){ e[f]=cxaR2(e[f]); }); e.pend.sort(function(a,b){ return a.nome.localeCompare(b.nome); }); return e; })
+    .sort(function(a,b){ return (a.id?0:1)-(b.id?0:1)||a.nome.localeCompare(b.nome); });
+  ['v','lib','falta'].forEach(function(f){ tot[f]=cxaR2(tot[f]); });
+  return {M:M,ops:d.ops,L:L,E:Es,tot:tot,fora:fora,orf:orf,dif:L.filter(function(x){ return x.difNota||x.dup; })};
+}
+function cxlHtml(M){
+  var e=esc, R=moedaBR, C=cxlCalc(M);
+  var ms=[]; for(var k=-3;k<=0;k++) ms.push(nmSomaMes(cxMesTrab(),k)); if(ms.indexOf(M)<0) ms.push(M); ms.sort().reverse();
+  var sel='<select class="nm-in cxl-m" onchange="CXL.M=this.value;cxlPintar()">'+ms.map(function(m){ return '<option value="'+m+'"'+(m===M?' selected':'')+'>'+e(nomeMes(m))+'</option>'; }).join('')+'</select>';
+  if(!C) return '<div class="cxl"><div class="cxl-h"><b>💰 Cachês · falta liberar</b>'+sel+'<span class="cxl-ld">'+((CXL.cache[M]||{}).erro?'não consegui ler agora':'carregando…')+'</span></div></div>';
+  if(!C.ops.length) return '<div class="cxl"><div class="cxl-h"><b>💰 Cachês · falta liberar</b>'+sel+'<span class="cxl-ld">nenhuma OP em '+e(nomeMes(M).toLowerCase())+'</span></div></div>';
+  var T=C.tot, ok=T.falta<0.01;
+  var h='<details class="cxl'+(ok?' ok':'')+'"'+(CXL.aberto?' open':'')+' ontoggle="CXL.aberto=this.open"><summary class="cxl-h"><b>💰 Cachês de '+e(nomeMes(M).toLowerCase())+'</b>'+
+    '<span class="cxl-k"><small>Total das OPs</small><b>'+R(T.v)+'</b></span><span class="cxl-k lib"><small>✅ Liberado</small><b>'+R(T.lib)+'</b></span>'+
+    '<span class="cxl-k falta"><small>⏳ Falta liberar</small><b>'+R(T.falta)+'</b><i>'+(T.nf?T.nf+' pessoa(s)':'tudo liberado ✓')+'</i></span><span class="cxl-ab">ver quem falta ▾</span></summary>';
+  h+='<div class="cxl-bd"><div class="cxl-mes">'+sel+'<span style="flex:1"></span>'+
+    '<button type="button" class="nm2-b pri sm" onclick="cxpdAbrir(\''+M+'\')">📄 PDF</button><button type="button" class="nm2-b ghost sm" onclick="cxlCopiar(\''+M+'\')">📋 Copiar</button></div>';
+  C.E.forEach(function(x){
+    h+='<div class="cxl-eg"><b>🏢 '+e(x.nome)+'</b><span class="cxl-es">'+R(x.v)+' · liberado '+R(x.lib)+'</span>'+(x.falta>0?'<span class="cxl-ef">falta '+R(x.falta)+'</span>':'<span class="cxl-eo">✓ tudo liberado</span>')+'</div>';
+    x.pend.forEach(function(p){
+      h+='<div class="cxl-p"><span class="cxl-pn"><b>'+e(p.nome)+'</b></span><span class="cxl-st c-'+p.st.c+'">'+e(p.st.t)+'</span><span class="cxl-v">'+R(p.v)+'</span>'+
+        (p.pid?'<button type="button" class="nm2-b ghost sm" title="Corrigir o valor" onclick="cxaAbrir(\''+p.pid+'\',\''+M+'\')">✏️</button>':'<span></span>')+'</div>';
+    });
+  });
+  if(C.orf.length) h+='<div class="cxl-al">🧹 '+C.orf.length+' lançamento(s) antigo(s) com a nota apagada não entram na conta: '+C.orf.map(function(x){ return '<a onclick="cxaAbrir(\''+x.pid+'\',\''+M+'\')">'+e(nomeCurto(nmPrest(x.pid).nome||x.nome))+'</a>'; }).join(' · ')+'</div>';
+  return h+'</div></details>';
+}
+/* ---------- 🧩 Montar o PDF dos cachês (padrão = Ordem de Pagamento) ---------- */
+var CXPD_COLS=[
+  ['doc','CPF / CNPJ'],['ref','Referência (cachê do mês)'],['op','OP de origem'],['docto','Documento (NF / recibo)'],['sit','Situação'],
+  ['pagar','Pagar em'],['pix','Dados para pagamento (PIX)'],['tel','Telefone'],['vinc','Vínculo (CLT / PJ)']
+];
+var CXPD_PADRAO=['doc','ref','docto','pagar','pix'];
+var CXPD_ATALHOS=[['📄 Padrão (Ordem de Pagamento)',CXPD_PADRAO],['💲 Só nome e valor',[]],['📲 Para cobrar',['sit','op','tel']],['🔎 Completo',CXPD_COLS.map(function(c){ return c[0]; })]];
+var CXPD=null;
+function cxpdAbrir(M){
+  if(!cxlCalc(M)){ aviso('Ainda carregando, tente de novo.'); return; }
+  var s={}; try{ s=JSON.parse(localStorage.getItem('cxpd')||'{}')||{}; }catch(e){}
+  CXPD={M:M,quem:s.quem||'falta',emps:[],cols:Array.isArray(s.cols)?s.cols:CXPD_PADRAO.slice(),separar:s.separar!==false,resumo:s.resumo!==false,ass:!!s.ass,titulo:''};
+  cxpdDesenhar();
+}
+function cxpdFechar(){ var o=el('cxpdOv'); if(o) o.classList.remove('on'); }
+function cxpdSet(k,v){ CXPD[k]=v; cxpdDesenhar(); }
+function cxpdCol(k,on){ var i=CXPD.cols.indexOf(k); if(on&&i<0) CXPD.cols.push(k); if(!on&&i>=0) CXPD.cols.splice(i,1); cxpdDesenhar(); }
+function cxpdAtalho(i){ CXPD.cols=CXPD_ATALHOS[i][1].slice(); cxpdDesenhar(); }
+function cxpdEmp(id){ if(id==='') CXPD.emps=[]; else { var i=CXPD.emps.indexOf(id); if(i>=0) CXPD.emps.splice(i,1); else CXPD.emps.push(id); } cxpdDesenhar(); }
+function cxpdLinhas(){
+  var C=cxlCalc(CXPD.M); if(!C) return [];
+  var L=[];
+  C.L.forEach(function(x){ L.push(x); });
+  C.E.forEach(function(e){ e.pend.forEach(function(p){ if(p.semV) L.push(Object.assign({emp:e.id,lib:false},p)); }); });
+  return L.filter(function(x){ return (CXPD.quem==='todos'||(CXPD.quem==='lib'?x.lib:!x.lib))&&(!CXPD.emps.length||CXPD.emps.indexOf(x.emp||'')>=0); });
+}
+function cxpdTitulo(){ return (CXPD.titulo||'').trim()||({falta:'Cachês a liberar',lib:'Cachês liberados',todos:'Cachês do mês'}[CXPD.quem]); }
+function cxpdDesenhar(){
+  var ov=el('cxpdOv'); if(!ov){ ov=document.createElement('div'); ov.id='cxpdOv'; ov.className='imp-ov'; ov.style.zIndex=9300; document.body.appendChild(ov); ov.onclick=function(e){ if(e.target===ov) cxpdFechar(); }; }
+  var S=CXPD, C=cxlCalc(S.M), e=esc, R=moedaBR, L=cxpdLinhas(), tot=cxaR2(L.reduce(function(a,x){ return a+x.v; },0));
+  var chip=function(on,t,fn){ return '<button type="button" class="cxp-chip'+(on?' on':'')+'" onclick="'+fn+'">'+t+'</button>'; };
+  var n={falta:0,lib:0,todos:0}; (C?C.L:[]).forEach(function(x){ n.todos++; if(x.lib) n.lib++; else n.falta++; });
+  var h='<div class="imp-box cxp-box" role="dialog" aria-label="Montar o PDF dos cachês"><div class="imp-cab"><div><h2>🧩 PDF dos cachês · '+e(nomeMes(S.M).toLowerCase())+'</h2><p>Já vem no modelo da Ordem de Pagamento. Marque o que quer que apareça.</p></div><button type="button" class="nm-b" onclick="cxpdFechar()">✕</button></div><div class="cxp-corpo">';
+  h+='<section class="cxp-sec"><h3><span>1</span>Quem entra</h3>'+
+    '<div class="cxp-linha"><em>Situação</em>'+chip(S.quem==='falta','⏳ Falta liberar ('+n.falta+')',"cxpdSet('quem','falta')")+chip(S.quem==='lib','✅ Já liberados ('+n.lib+')',"cxpdSet('quem','lib')")+chip(S.quem==='todos','👥 Todos ('+n.todos+')',"cxpdSet('quem','todos')")+'</div>'+
+    '<div class="cxp-linha"><em>Empresa</em>'+chip(!S.emps.length,'Todas',"cxpdEmp('')")+(C?C.E:[]).map(function(x){ return chip(S.emps.indexOf(x.id)>=0,'🏢 '+e(x.nome),"cxpdEmp('"+x.id+"')"); }).join('')+'</div></section>';
+  h+='<section class="cxp-sec"><h3><span>2</span>Quais informações <small>nome e valor sempre aparecem</small></h3>'+
+    '<div class="cxp-linha"><em>Atalhos</em>'+CXPD_ATALHOS.map(function(a,i){ return chip(false,a[0],'cxpdAtalho('+i+')'); }).join('')+'</div>'+
+    '<div class="cxpd-ops">'+CXPD_COLS.map(function(c){ var on=S.cols.indexOf(c[0])>=0; return '<label class="cxp-op'+(on?' on':'')+'"><input type="checkbox"'+(on?' checked':'')+' onchange="cxpdCol(\''+c[0]+'\',this.checked)"> '+e(c[1])+'</label>'; }).join('')+'</div></section>';
+  h+='<section class="cxp-sec"><h3><span>3</span>Como sai</h3>'+
+    '<div class="cxp-linha"><em>Título</em><input class="nm-busca cxp-tit" placeholder="'+e(cxpdTitulo())+'" value="'+e(S.titulo)+'" oninput="CXPD.titulo=this.value"></div>'+
+    '<div class="cxp-linha"><em>Opções</em>'+
+      '<label class="cxp-ck"><input type="checkbox"'+(S.separar?' checked':'')+' onchange="CXPD.separar=this.checked"> Separar por empresa</label>'+
+      '<label class="cxp-ck"><input type="checkbox"'+(S.resumo?' checked':'')+' onchange="CXPD.resumo=this.checked"> Quadro OP × liberado por empresa</label>'+
+      '<label class="cxp-ck"><input type="checkbox"'+(S.ass?' checked':'')+' onchange="CXPD.ass=this.checked"> Linhas de assinatura</label></div></section>';
+  h+='</div><div class="cxp-pe"><span class="cxpd-tt"><b>'+L.length+'</b> pessoa(s) · <b>'+R(tot)+'</b></span>'+
+    '<button type="button" class="nm-b" onclick="cxpdFechar()">Cancelar</button><button type="button" class="nm-b pri" onclick="cxpdGerar()"'+(L.length?'':' disabled')+'>📄 Gerar PDF</button></div></div>';
+  ov.innerHTML=h; ov.classList.add('on');
+}
+function cxpdGerar(){
+  var S=CXPD, C=cxlCalc(S.M), L=cxpdLinhas(); if(!L.length){ aviso('Ninguém com essa escolha.'); return; }
+  try{ localStorage.setItem('cxpd',JSON.stringify({quem:S.quem,cols:S.cols,separar:S.separar,resumo:S.resumo,ass:S.ass})); }catch(x){}
+  var e=esc, R=moedaBR, M=S.M, D=NM.dados||{}, br=function(i){ return i?nm2Br(i):'—'; };
+  var agora=new Date(), hh=('0'+agora.getHours()).slice(-2)+':'+('0'+agora.getMinutes()).slice(-2), quem=cxaQuem();
+  var mesAbr=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][+M.slice(5,7)-1]+'/'+M.slice(0,4);
+  var cols=CXPD_COLS.filter(function(c){ return S.cols.indexOf(c[0])>=0; }).map(function(c){ return c[0]; });
+  var TH={doc:'CPF / CNPJ',ref:'Referência',op:'OP',docto:'Documento',sit:'Situação',pagar:'Pagar em',pix:'Dados para pagamento',tel:'Telefone',vinc:'Vínculo'};
+  var fake=function(x){ return x.nota||{id:'',colaborador_id:x.pid||'',tipo:'cache',mes_referencia:M}; };
+  var cel=function(k,x){
+    var n=fake(x);
+    if(k==='doc'){ if(!x.pid) return ''; var p=nmPrest(x.pid)||{}, c=(D.fixos||{})[p.id]||{}, a=cxmFmtDoc(p.doc), b=cxmFmtDoc(c.cpf); return e([a?(soDig(p.doc).length===14?'CNPJ ':'CPF ')+a:'',b&&b!==a?'CPF '+b:''].filter(Boolean).join(' · ')); }
+    if(k==='ref') return 'Cachê<small>'+e(mesAbr)+'</small>';
+    if(k==='op') return e((x.ops||[]).join(', '));
+    if(k==='docto'){ var rc=n.id&&typeof recDaNota==='function'?recDaNota(n.id):null;
+      if(n.numero&&n.numero!=='RECIBO') return '<b>NF '+e(n.numero)+'</b><small>emitida '+e(br(n.data_emissao))+'</small>';
+      if(rc) return '<b>Recibo '+e(rc.num||'')+'</b><small>'+(rc.assinadoEm||n.numero==='RECIBO'?'✓ assinado':'para assinar')+'</small>';
+      if(n.numero==='RECIBO') return '<b>Recibo assinado</b><small>sem NF</small>';
+      return '<span class="mut">ainda não chegou</span>'; }
+    if(k==='sit') return e(String((x.st||{}).t||'').replace(/^[^\wÀ-ú]+/,''));
+    if(k==='pagar') return e(br((n.data_vencimento||'').slice(0,10)||(typeof opVencOP==='function'?opVencOP(M,1,hoje()):'')));
+    if(k==='pix'){ if(!x.pid) return ''; var d=nmDadosPag(n)||{}; if(d.pix){ var tp=''; try{ tp=recPixTipoTxt(d.pix); }catch(z){} return '<b>PIX</b> '+e(d.pix)+(tp?'<small>'+e(tp)+'</small>':''); } if(d.banco) return e(d.banco); return '<span class="falta">sem PIX/conta no cadastro</span>'; }
+    if(k==='tel') return e(x.pid&&typeof nmTelDe==='function'?(nmTelDe(x.pid)||''):'');
+    if(k==='vinc') return e(x.pid&&typeof cxVinc==='function'?cxVinc(x.pid):'');
+    return '';
+  };
+  var grupos=[]; if(S.separar){ var G={}; L.forEach(function(x){ var id=x.emp||''; if(!G[id]){ G[id]={id:id,nome:cxaEmpNome(id),cnpj:((D.emp||{})[id]||{}).cnpj||'',l:[]}; grupos.push(G[id]); } G[id].l.push(x); }); grupos.sort(function(a,b){ return a.nome.localeCompare(b.nome); }); }
+  else grupos=[{id:'*',nome:'',l:L}];
+  var i=0, tot=0, corpo='';
+  grupos.forEach(function(g){
+    g.l.sort(function(a,b){ return a.nome.localeCompare(b.nome); }); var st=0;
+    corpo+=(g.nome?'<h2>'+e(g.nome)+(g.cnpj?' <span>CNPJ '+e(g.cnpj)+'</span>':'')+'</h2>':'')+'<table><thead><tr><th class="c">#</th><th>Prestador</th>'+cols.map(function(k){ return '<th'+(k==='pagar'?' class="c"':'')+'>'+TH[k]+'</th>'; }).join('')+'<th class="r">Valor</th></tr></thead><tbody>'+
+      g.l.map(function(x){ i++; st+=x.v; var doc=cols.indexOf('doc')>=0;
+        return '<tr><td class="c">'+i+'</td><td><b>'+e(x.nome)+'</b></td>'+cols.map(function(k){ return '<td'+(k==='pagar'?' class="c"':'')+'>'+cel(k,x)+'</td>'; }).join('')+'<td class="r"><b>'+e(R(x.v))+'</b></td></tr>'; }).join('')+
+      (g.nome?'<tr class="st"><td colspan="'+(cols.length+2)+'" class="r">Subtotal '+e(g.nome)+' · '+g.l.length+' pessoa(s)</td><td class="r">'+e(R(cxaR2(st)))+'</td></tr>':'')+'</tbody></table>';
+    tot+=st;
+  });
+  tot=cxaR2(tot);
+  var T=C.tot, rot={falta:'Falta liberar',lib:'Total liberado',todos:'Total'}[S.quem];
+  var resumo=S.resumo?'<h2>OP × liberado por empresa</h2><table><thead><tr><th>Empresa</th><th class="c">Pessoas</th><th class="r">Total das OPs</th><th class="r">Liberado</th><th class="r">Falta liberar</th></tr></thead><tbody>'+
+    C.E.map(function(x){ return '<tr><td>'+e(x.nome)+'</td><td class="c">'+x.n+'</td><td class="r">'+e(R(x.v))+'</td><td class="r">'+e(R(x.lib))+'</td><td class="r'+(x.falta>0?' falta':'')+'">'+e(x.falta>0?R(x.falta):'✓')+'</td></tr>'; }).join('')+
+    '<tr class="st"><td>Total</td><td class="c">'+T.n+'</td><td class="r">'+e(R(T.v))+'</td><td class="r">'+e(R(T.lib))+'</td><td class="r falta">'+e(R(T.falta))+'</td></tr></tbody></table>':'';
+  var land=cols.length>=6;
+  var html='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>'+e(cxpdTitulo())+' - '+e(nomeMes(M))+'</title><style>'+
+    '@page{size:A4'+(land?' landscape':'')+';margin:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}body{font-family:Helvetica,Arial,sans-serif;color:#222;margin:0;font-size:11px}'+
+    '.top{background:#0d0d0f;color:#fff;display:flex;align-items:center;gap:14px;padding:16px 30px;border-bottom:4px solid #d60000}.top img{width:58px;height:46px;object-fit:contain;background:#262628;padding:3px}'+
+    '.top h1{font-size:18px;margin:0}.top p{margin:3px 0 0;color:#b9babe;font-size:11.5px}.top .dir{margin-left:auto;text-align:right;color:#b9babe;font-size:11px;line-height:1.7}.top .dir b{color:#fff;font-size:12.5px}'+
+    '.cx{padding:14px 30px 60px}.vl{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;border:1px solid #e2e3e7;border-left:5px solid #d60000;padding:10px 14px;margin-bottom:6px}'+
+    '.vl small{display:block;color:#5f6269;font-size:10px;text-transform:uppercase;letter-spacing:.6px}.vl b{font-size:21px}.vl .i{display:flex;gap:22px;text-align:right}.vl .i b{font-size:13px}'+
+    'h2{font-size:11px;text-transform:uppercase;letter-spacing:.6px;margin:14px 0 5px;color:#0d0d0f;border-bottom:2px solid #0d0d0f;padding-bottom:3px}h2 span{font-weight:400;color:#5f6269;letter-spacing:0;text-transform:none;margin-left:6px}'+
+    'table{width:100%;border-collapse:collapse}th{background:#0d0d0f;color:#fff;text-align:left;padding:6px;font-size:10px;font-weight:600}td{padding:5px 6px;border:1px solid #e2e3e7;vertical-align:top}tbody tr:nth-child(even) td{background:#f6f6f8}'+
+    'td small{display:block;color:#666;font-size:9.5px;margin-top:1px}.r{text-align:right;white-space:nowrap}.c{text-align:center;white-space:nowrap}.st td{background:#ecedf0!important;font-weight:bold}.falta{color:#d60000;font-weight:bold}.mut{color:#888}'+
+    'tr{page-break-inside:avoid}thead{display:table-header-group}'+
+    '.fim{display:flex;justify-content:flex-end;margin-top:16px}.tt{border:2px solid #d60000;padding:10px 16px;min-width:240px;text-align:right}.tt small{display:block;color:#5f6269;font-size:10px;text-transform:uppercase;letter-spacing:.6px}.tt b{font-size:20px;color:#0d0d0f}'+
+    '.ass{margin-top:44px;display:flex;justify-content:space-between;gap:40px;font-size:10.5px;color:#444}.ass div{flex:1;border-top:1px solid #333;padding-top:5px;line-height:1.6}'+
+    '.rod{position:fixed;bottom:10px;left:30px;right:30px;font-size:8.5px;color:#999;display:flex;justify-content:space-between;border-top:1px solid #eee;padding-top:5px}'+
+    '</style></head><body><div class="top"><img src="'+NM_LOGO+'" alt="ILED"><div><h1>'+e(cxpdTitulo())+'</h1><p>Cachês · competência '+e(nomeMes(M).toLowerCase())+' · ILED Produções</p></div><div class="dir"><b>'+e(nomeMes(M))+'</b><br>Emitido em '+e(br(hoje()))+' '+hh+'</div></div>'+
+    '<div class="cx"><div class="vl"><div><small>'+rot+'</small><b'+(S.quem==='falta'?' style="color:#d60000"':'')+'>'+e(R(tot))+'</b></div><div class="i"><div><small>Pessoas</small><b>'+L.length+'</b></div><div><small>Total das OPs</small><b>'+e(R(T.v))+'</b></div><div><small>Já liberado</small><b>'+e(R(T.lib))+'</b></div></div></div>'+
+    corpo+resumo+
+    (S.ass?'<div class="ass"><div>Elaborado por (Departamento Pessoal)<br>'+e(quem)+'</div><div>Recebido por (Financeiro)<br>Data: ____/____/________</div></div>':'')+'</div>'+
+    '<div class="rod"><span>Documento gerado pela Central DP · ILED Produções</span><span>Liberado = enviado ao Financeiro</span></div>'+
+    '<script>window.onload=function(){ setTimeout(function(){ window.print(); },300); };<\/script></body></html>';
+  var w=window.open('','_blank'); if(!w){ aviso('O navegador bloqueou a janela do PDF. Permita pop-ups para esta página.',true); return; }
+  w.document.open(); w.document.write(html); w.document.close(); cxpdFechar();
+}
+function cxlPdf(M){ cxpdAbrir(M); }
+function cxlPintar(){
+  var box=el('cxlBox'); if(!box) return;
+  var M=cxlMes(); box.innerHTML=cxlHtml(M);
+  var c=CXL.cache[M];
+  if(!c||!c.ok||Date.now()-c.t>=45000) cxlCarregar(M).then(function(){ var b=el('cxlBox'); if(b&&cxlMes()===M) b.innerHTML=cxlHtml(M); });
+}
+function cxlCopiar(M){
+  var C=cxlCalc(M); if(!C) return;
+  var l=['CACHÊ A LIBERAR · '+nomeMes(M).toUpperCase(),''];
+  C.E.forEach(function(x){ if(!x.pend.length) return; l.push('🏢 '+x.nome.toUpperCase());
+    x.pend.forEach(function(p){ l.push('- '+p.nome+' - '+moedaBR(p.v)+' ('+String(p.st.t).replace(/^[^\wÀ-ú]+/,'')+')'); }); l.push('Subtotal: '+moedaBR(x.falta)); l.push(''); });
+  l.push('Total que falta liberar: '+moedaBR(C.tot.falta)); l.push('Total das OPs: '+moedaBR(C.tot.v)+' · já liberado: '+moedaBR(C.tot.lib));
+  var t=l.join('\n');
+  try{ navigator.clipboard.writeText(t).then(function(){ aviso('📋 Lista copiada.'); },function(){ dialogo(t,{tipo:'aviso'}); }); }catch(e){ dialogo(t,{tipo:'aviso'}); }
+}
+(function(){
+  // A fazer: logo abaixo da barra de filtros (some quando o filtro é só Serviço)
+  var _ad=afDesenhar; afDesenhar=function(){
+    var r=_ad.apply(this,arguments), bx=el('nmApp'); if(!bx||(typeof nfVeValor==='function'&&!nfVeValor())) return r;
+    try{ if(AF.tipo!=='servico'&&!el('cxlBox')){ var bar=bx.querySelector('.af-bar'); if(bar){ var d=document.createElement('div'); d.id='cxlBox'; bar.parentNode.insertBefore(d,bar.nextSibling); cxlPintar(); } } }catch(e){}
+    return r;
+  };
+  // Ordens de Pagamento: antes da lista das OPs
+  var _od=opDesenhar; opDesenhar=function(){
+    var r=_od.apply(this,arguments), bx=el('nmApp'); if(!bx||NM.tela!=='op'||!OP.carregado) return r;
+    try{ var tit=bx.querySelector('.op-tit'); if(tit&&!el('cxlBox')&&(typeof nfVeValor!=='function'||nfVeValor())){ var d=document.createElement('div'); d.id='cxlBox'; tit.parentNode.insertBefore(d,tit); cxlPintar(); } }catch(e){}
+    return r;
+  };
+  var _car=carregarNotasMes; carregarNotasMes=function(){ CXL.cache={}; return _car.apply(this,arguments); };
+  var _cf=avfConfirmar; avfConfirmar=function(){ var r=_cf.apply(this,arguments); setTimeout(function(){ CXL.cache={}; cxlPintar(); },1500); return r; };
+})();
+
+/* =====================================================================
+   4) 📥 OP SEPARADA POR EMPRESA
+   ===================================================================== */
+(function(){
+  // conferência antes de gravar: linhas agrupadas pela empresa pagadora (a da ficha; sem ficha, a escolhida na linha)
+  var _od=opDesenhar; opDesenhar=function(){
+    var r=_od.apply(this,arguments), bx=el('nmApp'); if(!bx||NM.tela!=='op'||!OP.lida||!OP.lida.linhas) return r;
+    try{
+      var box=bx.querySelector('.op-prev .op-rows'); if(!box||box.querySelector('.op-eg')) return r;
+      var rows=[].slice.call(box.querySelectorAll('.op-row:not(.op-hd)')), ls=OP.lida.linhas; if(rows.length!==ls.length) return r;
+      var G={}, ordem=[];
+      ls.forEach(function(L,i){
+        var pid=L.sel&&L.sel.slice(0,2)==='p:'?L.sel.slice(2):'', id=L.sel==='__ign'?'__fora':((pid&&(nmPrest(pid)||{}).empresa_id)||L.empresa_id||'');
+        if(!G[id]){ G[id]={id:id,nome:id==='__fora'?'Fora da NF':cxaEmpNome(id),v:0,rows:[]}; ordem.push(id); }
+        G[id].v+=+L.valor||0; G[id].rows.push(rows[i]);
+        var s=rows[i].querySelector('select[onchange^="OP.lida.linhas"]'); if(s) s.addEventListener('change',function(){ setTimeout(desenharNotasMes,30); });
+      });
+      ordem.sort(function(a,b){ return (a&&a!=='__fora'?0:1)-(b&&b!=='__fora'?0:1)||G[a].nome.localeCompare(G[b].nome); });
+      ordem.forEach(function(id){ var g=G[id], hd=document.createElement('div'); hd.className='op-eg'+(id?'':' sem');
+        hd.innerHTML='<span>🏢 '+esc(g.nome)+'</span><em>'+g.rows.length+' pessoa(s)</em><b>'+moedaBR(cxaR2(g.v))+'</b>'+(id?'':'<small>escolha a empresa na coluna Tomador ou ajuste a ficha</small>');
+        box.appendChild(hd); g.rows.forEach(function(rw){ box.appendChild(rw); }); });
+      // resumo por empresa no cabeçalho
+      var cab=bx.querySelector('.op-prev .op-cab');
+      if(cab&&!cab.parentNode.querySelector('.op-emps')){ var d=document.createElement('div'); d.className='op-emps';
+        d.innerHTML=ordem.map(function(id){ var g=G[id]; return '<span class="'+(id?'':'sem')+'">🏢 '+esc(g.nome)+' · '+g.rows.length+' · <b>'+moedaBR(cxaR2(g.v))+'</b></span>'; }).join('');
+        cab.parentNode.insertBefore(d,cab.nextSibling); }
+    }catch(e){}
+    return r;
+  };
+  // cartão da OP importada: subtotal por empresa
+  var _b=opBlocoOP; opBlocoOP=function(o,oi){
+    var h=_b.apply(this,arguments);
+    try{
+      var G={}, ordem=[];
+      (o.itens||[]).forEach(function(i){ var id=i.ignorar?'__fora':cxaEmpDe(i.colaborador_id,i); if(!G[id]){ G[id]={n:0,v:0,nome:id==='__fora'?'Fora da NF':cxaEmpNome(id)}; ordem.push(id); } G[id].n++; G[id].v+=+i.valor||0; });
+      ordem.sort(function(a,b){ return G[a].nome.localeCompare(G[b].nome); });
+      var emp='<div class="op-emps op-emps-c">'+ordem.map(function(id){ var g=G[id]; return '<span class="'+(id&&id!=='__fora'?'':'sem')+'">🏢 '+esc(g.nome)+' · '+g.n+' · <b>'+moedaBR(cxaR2(g.v))+'</b></span>'; }).join('')+'</div>';
+      var k=h.indexOf('<div class="op-acts">'); if(k>=0) h=h.slice(0,k)+emp+h.slice(k);
+    }catch(e){}
+    return h;
+  };
+})();
+
+/* =====================================================================
+   5) 👥 COLABORADORES: A FICHA SEMPRE FECHA
+   ===================================================================== */
+function cxForcarFechar(){
+  var dw=el('cxDrawer'); if(dw){ dw.classList.remove('on'); dw.innerHTML=''; }
+  document.body.classList.remove('cx-travado');
+  try{ document.querySelectorAll('.cx-l.sel,.cx-lc.sel').forEach(function(x){ x.classList.remove('sel'); }); }catch(e){}
+}
+(function(){
+  var _ff=fecharFichaCx; fecharFichaCx=function(){
+    var r; try{ r=_ff.apply(this,arguments); }catch(e){ CX.aberto=null; }
+    // se não ficou esperando a pergunta do "cadastro em branco", garante que a gaveta fechou
+    setTimeout(function(){ var bq=el('cxbOv'); if(bq&&bq.classList.contains('on')) return; if(!CX.aberto) cxForcarFechar(); },0);
+    return r;
+  };
+  var _fg=cxFecharGaveta; cxFecharGaveta=function(){ var r; try{ r=_fg.apply(this,arguments); }catch(e){ CX.aberto=null; } setTimeout(function(){ var bq=el('cxbOv'); if(bq&&bq.classList.contains('on')) return; if(!CX.aberto) cxForcarFechar(); },0); return r; };
+  // Esc: se a ficha ficou aberta "presa" (sem ficha marcada como aberta), fecha também
+  document.addEventListener('keydown',function(e){
+    if(e.key!=='Escape') return;
+    if(document.querySelector('.rec-ov.on,.imp-ov.on')) return;
+    var dl=el('dlgOv'); if(dl&&!dl.classList.contains('hidden')) return;
+    var dw=el('cxDrawer'); if(dw&&dw.classList.contains('on')&&!CX.aberto) cxForcarFechar();
+  });
+})();
+
+/* ---------- estilo ---------- */
+(function(){
+  var st=document.createElement('style');
+  st.textContent=
+  '#cxaOv{z-index:9300}.cxa-box{width:min(900px,100%)}.cxa-box .rec-bd{max-height:66vh}'+
+  '.cxa-tb{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:6px 0 12px}'+
+  '.cxa-r{display:grid;grid-template-columns:minmax(170px,1.1fr) minmax(150px,1.3fr) 170px 92px;gap:10px;align-items:center;padding:9px 12px;border-top:1px solid var(--line)}.cxa-r:first-child{border-top:0}'+
+  '.cxa-h{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);background:rgba(255,255,255,.03)}.cxa-r .r{text-align:right}'+
+  '.cxa-r.fora{opacity:.5}.cxa-r.fora .cxa-o b{text-decoration:line-through}.cxa-r.orf{background:rgba(255,138,132,.06)}'+
+  '.cxa-o b{display:block;font-size:13px}.cxa-o small,.cxa-g small{display:block;font-size:11px;color:var(--mut)}.cxa-o em{color:#ff8a84;font-style:normal;font-weight:700}'+
+  '.cxa-tg{font-style:normal;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;margin-right:4px}.cxa-tg.m{background:rgba(255,195,90,.14);color:#ffc35a}.cxa-tg.op{background:rgba(127,178,255,.14);color:#7fb2ff}'+
+  '.cxa-g{font-size:12.5px}.cxa-v .nm-money{display:inline-flex;align-items:center;gap:4px}.cxa-v input{width:110px;text-align:right;font-weight:800}.cxa-v small{display:block;font-size:11px;color:#ffc35a}'+
+  '.cxa-vz{padding:16px;color:var(--mut);font-size:13px}'+
+  '.cxa-nota{border:1px solid var(--line2);border-left:4px solid var(--red,#d60000);border-radius:12px;padding:10px 14px}'+
+  '.cxa-nh{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:13px}.cxa-nv{color:#ffc35a}'+
+  '.cxa-st{font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,.06)}.cxa-st.c-ok{color:#7ee2a3}.cxa-st.c-w{color:#ffc35a}.cxa-st.c-no{color:#ff8a84}'+
+  '.cxa-ops,.cxa-dup{display:flex;flex-direction:column;gap:6px;margin-top:10px}.cxa-dup>b{font-size:12.5px;color:#ffc35a}'+
+  '.cxa-op{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:7px 10px;cursor:pointer}.cxa-op.on{border-color:#1f9d57;background:rgba(61,220,132,.06)}'+
+  '.cxa-op input{margin-top:3px;accent-color:#1f9d57}.cxa-op b{display:block;font-size:12.5px}.cxa-op small{display:block;font-size:11px;color:var(--mut)}'+
+  '.cxa-p{margin:8px 0 0;font-size:12.5px}.cxa-p.w{color:#ffc35a}.cxa-p.no{color:#ff8a84}'+
+  '.cxa-lk{border:0;background:rgba(127,178,255,.14);color:#9cc4ff;border-radius:999px;padding:1px 9px;margin-left:6px;font-size:11px;font-weight:700;cursor:pointer}'+
+  '.cxa-ed{padding:4px 8px!important}'+
+  /* falta liberar */
+  '.cxl{border:1px solid var(--line2);border-left:4px solid #ffc35a;border-radius:12px;margin:0 0 14px;background:rgba(255,195,90,.03)}.cxl.ok{border-left-color:#3ddc84;background:rgba(61,220,132,.03)}'+
+  '.cxl-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:10px 14px;cursor:pointer;list-style:none}.cxl-h::-webkit-details-marker{display:none}.cxl-h>b{font-size:13.5px}'+
+  '.cxl-m{width:auto;min-width:170px;padding:4px 8px;font-size:12px}.cxl-ld{font-size:12px;color:var(--mut)}'+
+  '.cxl-k{display:flex;flex-direction:column;line-height:1.15}.cxl-k small{font-size:10.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.03em}.cxl-k b{font-size:16px}.cxl-k i{font-style:normal;font-size:11px;color:var(--mut)}'+
+  '.cxl-k.lib b{color:#7ee2a3}.cxl-k.falta b{color:#ffc35a}.cxl.ok .cxl-k.falta b{color:#7ee2a3}.cxl-ab{margin-left:auto;font-size:12px;color:var(--mut)}'+
+  '.cxl-mes{display:flex;align-items:center;gap:10px;margin:0 0 10px;font-size:12px;color:var(--mut)}.cxl-bd{padding:0 14px 14px}.cxl-et{border:1px solid var(--line);border-radius:10px;overflow:hidden}'+
+  '.cxl-er{display:grid;grid-template-columns:minmax(170px,1.6fr) 100px 1fr 1fr 1fr;gap:10px;padding:7px 12px;border-top:1px solid var(--line);font-size:13px}.cxl-er:first-child{border-top:0}'+
+  '.cxl-eh{font-size:11px;text-transform:uppercase;color:var(--mut);background:rgba(255,255,255,.03)}.cxl-er .r{text-align:right}.cxl-er small{color:var(--mut)}.cxl-er .ok{color:#7ee2a3}.cxl-er .falta{color:#ffc35a;font-weight:800}'+
+  '.cxl-et-t{font-weight:800;border-top:2px solid var(--line2)!important}'+
+  '.cxl-pt{display:flex;align-items:center;justify-content:space-between;margin:14px 0 4px}.cxl-pt b{font-size:13px}'+
+  '.cxl-eg{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:10px 0 2px;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.04);font-size:12.5px}.cxl-es{color:var(--mut);font-size:12px}.cxl-ef{margin-left:auto;color:#ffc35a;font-weight:800}.cxl-eo{margin-left:auto;color:#7ee2a3;font-weight:700}'+
+  '.cxl-p{display:grid;grid-template-columns:minmax(180px,1.5fr) minmax(160px,1fr) 110px 40px;gap:10px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);font-size:13px}'+
+  '.cxl-pn b{display:block}.cxl-pn small{font-size:11px;color:var(--mut)}.cxl-v{text-align:right;font-weight:800}'+
+  '.cxl-st{font-size:11.5px;font-weight:700}.cxl-st.c-ok{color:#7ee2a3}.cxl-st.c-w{color:#ffc35a}.cxl-st.c-no{color:#ff8a84}'+
+  '.cxl-al{margin-top:12px;display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:#ffc35a}.cxl-al a{cursor:pointer;text-decoration:underline;color:#9cc4ff}'+
+  '.cxl-aj{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:12.5px;color:var(--mut)}.cxl-aj select{flex:1}'+
+  /* OP por empresa */
+  '.cxpd-ops{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:2px 8px}.cxpd-tt{margin-right:auto;font-size:13px;color:var(--mut)}.cxpd-tt b{color:var(--txt)}'+
+  '.op-eg{display:flex;align-items:center;gap:12px;padding:9px 18px;background:rgba(255,255,255,.045);border-top:2px solid var(--line2);font-size:13px}.op-eg span{font-weight:800}.op-eg em{font-style:normal;color:var(--mut);font-size:12px}.op-eg b{margin-left:auto}'+
+  '.op-eg.sem span{color:#ffc35a}.op-eg small{flex-basis:100%;font-size:11px;color:#ffc35a}'+
+  '.op-emps{display:flex;flex-wrap:wrap;gap:6px;padding:8px 18px 0}.op-emps span{font-size:12px;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.06)}.op-emps span.sem{color:#ffc35a}.op-emps-c{padding:0 18px 10px}'+
+  '@media (max-width:900px){.cxa-r,.cxl-er,.cxl-p{grid-template-columns:1fr 1fr}.cxa-h,.cxl-eh{display:none}}';
+  document.head.appendChild(st);
+})();
+
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v134'; })) NOVIDADES.unshift({v:'v134',data:'01/12/2026',itens:[
+  ['🔧','Ajustar cachê (✏️)','No A fazer, cada cachê tem ✏️: mostra todos os lançamentos que somam (OPs e sem OP), deixa corrigir o valor, tirar lançamento, apagar nota repetida e voltar a nota para o A fazer.'],
+  ['🧹','Excluir nota não deixa mais valor somando','Excluir nota de cachê tira também do lançamento sem OP. Lançamentos antigos com a nota apagada não somam mais e são limpos antes de lançar de novo.'],
+  ['💰','Falta liberar','No A fazer e nas Ordens de Pagamento: total das OPs × liberado, por empresa, com quem falta. 📄 PDF no modelo da Ordem de Pagamento, escolhendo quem entra e quais informações aparecem.'],
+  ['🏢','OP separada por empresa','Ao subir a OP, as pessoas aparecem agrupadas pela empresa pagadora (a da ficha), com subtotal. O cartão da OP também mostra o total por empresa.'],
+  ['👥','Ficha do colaborador sempre fecha','✕, Esc ou clique fora fecham a ficha mesmo se algo na tela der erro.']
+]}); }catch(e){}
+</script>
+
 </body>
 </html>
