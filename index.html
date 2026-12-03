@@ -24126,78 +24126,126 @@ try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v=
 
 
 
-
 <script>
-/* ================= v135 · "O QUE MUDOU": SÓ UMA VEZ, E SÓ O QUE A PESSOA USA =================
-   • A janela só volta quando há novidade que a pessoa AINDA NÃO VIU. Antes ela comparava com o número da
-     versão do arquivo (v123b) e, como as novidades já iam até v134, aparecia toda vez.
-   • Conta como visto só quando a pessoa fecha a janela (✕, Entendi ou clique fora).
-   • Fica gravado por usuário no banco: vale em qualquer computador ou perfil do Chrome.
-   • Quem não tem acesso a uma parte do sistema não vê as novidades dela (ex.: sem Lançamentos → não vê
-     mudança de folha/VA/VT; sem valores → não vê mudança de valores). A gestora vê tudo. */
+/* ================= v134 · ✓ DE CONFERÊNCIA NAS GRATIFICAÇÕES E VALORES POR FORA =================
+   Cada linha ganha um botão ✓ "Conferido por mim". Como quase todo mês são as mesmas pessoas,
+   o ✓ garante que cada valor foi olhado antes de ir ao Financeiro.
+   · O ✓ fica preso aos valores da linha (assinatura): se qualquer valor mudar depois do ✓,
+     a linha volta sozinha para "conferir de novo".
+   · Mês novo / copiado começa sempre sem ✓.
+   · "Mandar ao Financeiro" só manda quem tem ✓ (avisa quem falta).
+   · Guardado no kv_store ('porfora-conf-AAAA-MM'): só id, data, quem e a assinatura — nenhum valor em R$.
+     Não precisa mudar nada no banco. */
 (function(){
-  try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v135'; })) NOVIDADES.unshift({v:'v135',data:'03/12/2026',itens:[
-    ['📒','Lançamentos: competência e folhas das empresas','Ao entrar em Lançamentos você digita a competência (ex.: 11/2026), vê as folhas de cada empresa e abre direto no ④ Fechamento e envio. Fecha e reabre por empresa.'],
-    ['🔒','Lançamentos: folha só fecha com tudo conferido','A folha da empresa só fecha com ② Ocorrências conferidas e ③ Vales e descontos liberados. A barra mostra sempre o que falta.'],
-    ['🧾','Lançamentos: falta vira aviso no Vales e conferência em lote','Falta do ponto cria sozinha o aviso de desconto. Botões para conferir ocorrências e liberar vales de uma vez.'],
-    ['🏢','Lançamentos: empresa, VA e VT sempre da ficha','Só entra CLT ativo, com a empresa e o VA/VT da ficha. Desligado não aparece. ✎ Corrigir grava direto na ficha.'],
-    ['📄','Lançamentos: registro do fechamento e resumo de vales','Comprovante do fechamento por empresa, aviso de correção se mudar depois de enviada e botão 💰 Vales e descontos no Fechamento.']
-  ]}); }catch(e){}
+  if(typeof vfDesenhar!=='function') return;
+  VF.conf={}; VF.confMes=null;
+  function sig(r){
+    var n=function(x){ return vfN(x).toFixed(2); };
+    var s=[String(r.colaborador||'').toUpperCase(),vfEmp(r),n(r.fixo),n(r.folha),(r.descontos||[]).map(function(d){ return n(d.v); }).join('|'),n(r.gratif),n(r.dias),n(r.valor_dia),n(r.va),n(r.vt)].join('#');
+    var h=5381; for(var i=0;i<s.length;i++){ h=((h<<5)+h+s.charCodeAt(i))|0; } return (h>>>0).toString(36);
+  }
+  function chave(M){ return 'porfora-conf-'+M; }
+  window.vfConfOk=function(r){ var c=VF.conf[r.id]; return !!(c&&c.s===sig(r)); };
+  window.vfConfMudou=function(r){ var c=VF.conf[r.id]; return !!(c&&c.s!==sig(r)); };
+  function precisa(r){ return Math.abs(vfTotal(r))>=0.005; }
+  function salvar(){ var M=VF.mes; return kvSalvar(chave(M),VF.conf).catch(function(){ aviso('Não consegui salvar o ✓ agora. Verifique a internet.',true); }); }
+  function carregar(M){ return kvLer(chave(M),{}).then(function(v){ if(VF.mes!==M) return; VF.conf=(v&&typeof v==='object')?v:{}; VF.confMes=M; }); }
 
-  function sem(t){ return String(t||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase(); }
-  var REGRAS=[
-    [/lancament|ocorrenc|ponto do tirvu|vales e descontos|fechamento|folha de (novembro|dezembro|outubro)|competencia|\bva\/vt\b|\bva e vt\b|dias extras|lanche/, 'lancamentos'],
-    [/cache|\bops?\b|ordem de pagamento|nota fiscal|notas fiscais|\bnfs?\b|prestador|a fazer|falta liberar|recibo/, 'notas_fiscais'],
-    [/ferias/, 'ferias'], [/rescis|desligament/, 'rescisoes'], [/folha de pagamento|fgts|inss|irrf|holerite|13o|consignado/, 'folha'],
-    [/custo/, 'custos'], [/convencao|\bcct\b|piso/, 'cg_cct'], [/\baso\b|\bnr-?\d|seguranca do trabalho|\bsst\b/, 'seguranca'], [/freelancer/, 'freelancers'],
-    [/diretoria|relatorio/, 'relatorio'], [/painel de gestao/, 'dashboard'], [/historico de alteracoes/, 'historico'], [/mensage|whatsapp/, 'mensagens'],
-    [/teste pratico|candidat/, 'teste_pratico'], [/tabela salarial|funcoes, salarios/, 'cg_funcoes']
-  ];
-  var VALORES=/\br\$|salari|valor(es)? (do|da|de|em)|\bva diario|\bvt diario|gratifica|adiantamento|desconto em folha/;
-  function itemVisivel(i){
-    if(!EU||EU.master) return true;
-    var t=sem((i[1]||'')+' '+(i[2]||''));
-    for(var k=0;k<REGRAS.length;k++){ if(REGRAS[k][0].test(t)&&!podeVer(REGRAS[k][1])) return false; }
-    if(VALORES.test(t)&&!(typeof cxSens==='function'&&cxSens())) return false;
-    return true;
-  }
-  function chave(){ return 'nov-vista:'+((EU&&EU.email)||'').toLowerCase(); }
-  function lerVista(){
-    var loc=0; try{ loc=+(localStorage.getItem(chave())||0); }catch(e){}
-    return kvLer2(chave(),0).then(function(b){ return Math.max(loc,+b||0); },function(){ return loc; });
-  }
-  function gravarVista(n){ try{ localStorage.setItem(chave(),String(n)); }catch(e){} try{ kvGravar2(chave(),n).then(function(){},function(){}); }catch(e){} }
-  var MOSTRANDO=0;
-  function grupos(forcar,vista){
-    var gest=!!(EU&&EU.master);
-    return NOVIDADES.filter(function(n){ return (gest||!n.gestora)&&(forcar||novNum(n.v)>vista); })
-      .map(function(n){ return {v:n.v,data:n.data,itens:(n.itens||[]).filter(itemVisivel)}; })
-      .filter(function(n){ return n.itens.length; });
-  }
-  function desenhar(lista,forcar){
-    var h='<div class="imp-box nov-box" role="dialog" aria-label="O que mudou"><div class="imp-cab"><div><h2>🆕 O que mudou na Central</h2><p>'+(forcar?'Últimas novidades':'Novidades que você ainda não viu')+'</p></div><button type="button" class="nm-b" onclick="novFechar()">✕</button></div>'+
-      lista.map(function(n){ return '<div class="nov-v"><h3>'+esc(n.data)+' <small>'+esc(n.v)+'</small></h3>'+n.itens.map(function(i){ return '<div class="nov-i"><span>'+i[0]+'</span><div><b>'+esc(i[1])+'</b><p>'+esc(i[2])+'</p></div></div>'; }).join('')+'</div>'; }).join('')+
-      (lista.length?'':'<p class="vazio">Nenhuma novidade para as partes do sistema que você usa.</p>')+
-      '<div class="imp-rod"><span>Dúvida em alguma coisa? Fale com a Mirthes.</span><button type="button" class="nm-b pri" onclick="novFechar()">Entendi 👍</button></div></div>';
-    var ov=modal2('novOv',h);
-    ov.onclick=function(e){ if(e.target===ov) novFechar(); };
-  }
-  novMostrar=function(forcar){
-    try{
-      if(!EU) return;
-      var topo=NOVIDADES.reduce(function(m,n){ return Math.max(m,novNum(n.v)); },0);
-      if(forcar){ MOSTRANDO=topo; desenhar(grupos(true,0).slice(0,6),true); return; }
-      lerVista().then(function(vista){
-        if(!vista){ gravarVista(topo); return; }                 // primeira vez neste usuário: não despeja o histórico todo
-        var lista=grupos(false,vista);
-        if(!lista.length){ if(topo>vista) gravarVista(topo); return; }   // só havia novidade de parte que a pessoa não usa
-        MOSTRANDO=topo; desenhar(lista.slice(0,4),false);
-      });
-    }catch(e){ console.warn('novidades',e); }
+  window.vfConf=function(id){
+    var r=vfAchar(id); if(!r) return;
+    if(vfConfOk(r)) delete VF.conf[id];
+    else VF.conf[id]={s:sig(r),em:new Date().toISOString(),por:(EU&&EU.nome)||''};
+    salvar(); vfDesenharMantendo();
   };
-  window.novMostrar=novMostrar;
-  novFechar=function(){ var o=el('novOv'); if(o) o.classList.remove('on'); if(MOSTRANDO){ gravarVista(MOSTRANDO); MOSTRANDO=0; } };
-  window.novFechar=novFechar;
+  window.vfConfTodos=function(){
+    var f=VF.linhas.filter(function(r){ return precisa(r)&&!vfConfOk(r); });
+    if(!f.length){ aviso('Todas as linhas já estão conferidas ✓'); return; }
+    dialogo('Marcar ✓ em '+f.length+' pessoa(s) de uma vez?\n\nUse só depois de olhar linha por linha. Se algum valor mudar depois, a linha volta sozinha para "conferir".',{sim:function(){
+      var agora=new Date().toISOString(), q=(EU&&EU.nome)||''; f.forEach(function(r){ VF.conf[r.id]={s:sig(r),em:agora,por:q}; });
+      salvar().then(function(){ vfDesenharMantendo(); aviso(f.length+' pessoa(s) marcada(s) como conferida(s) ✓'); });
+    }});
+  };
+
+  /* abrir o mês: carrega os ✓ e redesenha */
+  var _ab=vfAbrir; vfAbrir=function(M){
+    VF.conf={}; VF.confMes=null; var r=_ab.apply(this,arguments), mes=VF.mes;
+    carregar(mes).then(function(){ var o=el('vfOv'); if(o&&o.classList.contains('on')&&VF.mes===mes&&!VF.semTabela) vfDesenharMantendo(); });
+    return r;
+  };
+  /* tirar a pessoa do mês também tira o ✓ */
+  var _ex=vfExcluir; vfExcluir=function(id){ var r=_ex.apply(this,arguments);
+    var t=setInterval(function(){ if(!vfAchar(id)){ clearInterval(t); if(VF.conf[id]){ delete VF.conf[id]; salvar(); } } },400); setTimeout(function(){ clearInterval(t); },15000); return r; };
+
+  /* desenho: coluna ✓ ao lado do Total + resumo + botão */
+  var _d=vfDesenhar; vfDesenhar=function(){
+    var res=_d.apply(this,arguments);
+    try{
+      var box=document.querySelector('#vfOv .vf-box'); if(!box||VF.semTabela) return res;
+      var L=VF.linhas.filter(precisa), ok=L.filter(vfConfOk), falta=L.length-ok.length, mud=L.filter(vfConfMudou).length;
+      var carregado=VF.confMes===VF.mes;
+      /* tabela */
+      var t=box.querySelector('.vf-t');
+      if(t){
+        var th=t.querySelector('thead tr'); if(th&&!th.querySelector('.vf-cth')){ var c=document.createElement('th'); c.className='vf-cth';
+          c.innerHTML='<button type="button" class="vf-ctodos" title="Marcar ✓ em todas as linhas" onclick="vfConfTodos()">✓ OK</button>'; th.insertBefore(c,th.lastElementChild); }
+        t.querySelectorAll('tr.vf-emp td').forEach(function(td){ td.colSpan=11; });
+        t.querySelectorAll('tr.vf-sub, tfoot tr').forEach(function(tr){ if(!tr.querySelector('.vf-cx')){ var x=document.createElement('td'); x.className='vf-cx'; tr.insertBefore(x,tr.lastElementChild); } });
+        VF.linhas.forEach(function(r){ var tr=el('vfR_'+r.id); if(!tr||tr.querySelector('.vf-ctd')) return;
+          var o=vfConfOk(r), m=vfConfMudou(r), p=precisa(r), c=VF.conf[r.id], td=document.createElement('td'); td.className='vf-ctd';
+          var tit=o?'Conferido'+(c.por?' por '+c.por:'')+' em '+nm2Br(c.em.slice(0,10))+' · toque para desmarcar':(m?'O valor mudou depois do ✓ · confira de novo':'Marcar como conferido');
+          td.innerHTML='<button type="button" class="vf-ck'+(o?' on':'')+(m?' mud':'')+(!p&&!o?' zero':'')+'" title="'+esc(tit)+'" onclick="vfConf(\''+r.id+'\')"'+(carregado?'':' disabled')+'>'+(o?'✓':(m?'↻':''))+'</button>'+
+            (o?'<small class="vf-cks ok">'+esc(nm2Br(c.em.slice(0,10)).slice(0,5))+'</small>':(m?'<small class="vf-cks mud">mudou</small>':(p?'<small class="vf-cks">conferir</small>':'')));
+          tr.insertBefore(td,tr.lastElementChild);
+          tr.classList.toggle('vf-ok',o); tr.classList.toggle('vf-mud',m);
+        });
+      }
+      /* cartão no resumo */
+      var rs=box.querySelector('.vf-resumo'); if(rs&&!rs.querySelector('.vf-crs')){ rs.style.gridTemplateColumns='repeat(5,1fr)';
+        var d=document.createElement('div'); d.className='vf-crs '+(!carregado?'':(falta?'w':'ok'));
+        d.innerHTML='<span>Conferidos por você</span><b>'+(!carregado?'…':(L.length?ok.length+' de '+L.length+(falta?'':' ✓'):'—'))+'</b>'+(carregado&&mud?'<small>'+mud+' mudou depois do ✓</small>':'');
+        rs.insertBefore(d,rs.children[2]); }
+      /* alerta acima da tabela */
+      var regra=box.querySelector('.vf-regra');
+      if(regra&&carregado&&L.length&&falta&&!box.querySelector('.vf-calert')){ var a=document.createElement('div'); a.className='nm2-alerta vf-calert';
+        a.innerHTML='☑️ <span><b>'+falta+' pessoa(s) sem o seu ✓.</b> Confira cada linha e toque no ✓ ao lado do total. Só vai ao Financeiro quem estiver conferido.'+(mud?' <b>'+mud+'</b> já tinha ✓, mas o valor mudou depois.':'')+'</span>';
+        regra.parentNode.insertBefore(a,regra.nextSibling); }
+      /* botão do Financeiro mostra quantos estão prontos */
+      var bf=box.querySelector('.vf-acts .nm2-b.pri'); if(bf&&carregado&&falta&&!bf.querySelector('.vf-cbf')){ bf.insertAdjacentHTML('beforeend','<span class="vf-cbf"> · '+falta+' sem ✓</span>'); }
+    }catch(e){ try{ console.warn('v134',e); }catch(_){} }
+    return res;
+  };
+
+  /* Financeiro: só quem tem ✓ */
+  var _fin=vfFinanceiro; vfFinanceiro=function(){
+    if(VF.confMes!==VF.mes){ aviso('Carregando as conferências… tente de novo em um instante.',true); return; }
+    var pend=VF.linhas.filter(function(r){ return !r.liberado_em&&vfTotal(r)>0; }), ls=pend.length?pend:VF.linhas.filter(function(r){ return vfTotal(r)>0; });
+    var sem=ls.filter(function(r){ return !vfConfOk(r); });
+    if(!sem.length) return _fin.apply(this,arguments);
+    var com=ls.filter(vfConfOk), nomes=sem.map(function(r){ return r.colaborador; });
+    var destaca=function(){ var tr=el('vfR_'+sem[0].id); if(tr){ tr.scrollIntoView({block:'center',behavior:'smooth'}); sem.forEach(function(r){ var x=el('vfR_'+r.id); if(x){ x.classList.remove('vf-pisca'); void x.offsetWidth; x.classList.add('vf-pisca'); } }); } };
+    if(!com.length){ aviso('Ninguém conferido ainda. Marque o ✓ de cada pessoa antes de mandar ao Financeiro.',true); destaca(); return; }
+    var self=this, args=arguments;
+    dialogo(sem.length+' pessoa(s) ainda sem o seu ✓:\n'+nomes.slice(0,12).join(', ')+(nomes.length>12?' e mais '+(nomes.length-12):'')+'\n\nMandar agora só os '+com.length+' conferido(s)? Os outros ficam "a liberar" até você conferir.',{
+      sim:function(){ var todas=VF.linhas, fora={}; sem.forEach(function(r){ fora[r.id]=1; });
+        VF.linhas=todas.filter(function(r){ return !fora[r.id]; });
+        try{ _fin.apply(self,args); }finally{ VF.linhas=todas; } },
+      nao:destaca });
+  };
+
+  var st=document.createElement('style'); st.textContent=
+    '.vf-cth{text-align:center!important}.vf-ctodos{background:transparent;border:1px solid var(--line2);color:inherit;border-radius:8px;padding:3px 8px;font:inherit;font-size:11px;font-weight:800;cursor:pointer;letter-spacing:.04em}.vf-ctodos:hover{border-color:#3ddc84;color:#3ddc84}'+
+    '.vf-ctd{text-align:center;white-space:nowrap;width:58px}'+
+    '.vf-ck{width:34px;height:34px;border-radius:10px;border:2px solid var(--line2);background:transparent;color:#fff;font-size:19px;font-weight:900;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:transform .12s,background .15s,border-color .15s}'+
+    '.vf-ck:hover{border-color:#3ddc84;transform:scale(1.07)}.vf-ck:disabled{opacity:.4;cursor:wait}'+
+    '.vf-ck.on{background:#22b566;border-color:#22b566;box-shadow:0 0 0 3px rgba(61,220,132,.18)}'+
+    '.vf-ck.mud{border-color:#ffb020;color:#ffb020;background:rgba(255,176,32,.1)}.vf-ck.zero{opacity:.45}'+
+    '.vf-cks{display:block;font-size:10.5px;font-weight:700;color:#ffc35a;margin-top:2px}.vf-cks.ok{color:#3ddc84}.vf-cks.mud{color:#ffb020}'+
+    'tr.vf-ok td{background:rgba(61,220,132,.06)}tr.vf-ok .vf-nome b::after{content:"  ✓";color:#3ddc84}tr.vf-mud td{background:rgba(255,176,32,.07)}'+
+    '.vf-crs.w{border-left:4px solid var(--amber)!important}.vf-crs.ok{border-left:4px solid #3ddc84!important}.vf-crs small{font-size:11px;color:#ffb020}'+
+    '.vf-cbf{font-weight:600;opacity:.85}'+
+    '@keyframes vfPisca{0%,100%{box-shadow:none}30%,70%{box-shadow:inset 0 0 0 2px #ffb020}}tr.vf-pisca td{animation:vfPisca 1.4s ease 2}'+
+    '@media (max-width:900px){.vf-resumo{grid-template-columns:1fr 1fr!important}}';
+  document.head.appendChild(st);
 })();
 </script>
 
