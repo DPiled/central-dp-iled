@@ -41270,13 +41270,14 @@ var CLM_PADRAO=[
 ];
 /* dias fechados (Datas de pagamento): valem todo mês, para ninguém encaixar pagamento neles */
 var CLM_FECH={};
+function clmFechCor(c){ if(!c) return '#e5484d'; if(/^#/.test(c)) return c; try{ if(DT_CORES[c]) return DT_CORES[c][0]; }catch(e){} return '#e5484d'; }
 function clmFechCss(w){ try{ var d=w.document, st=d.getElementById('clmFechCss'); if(!st){ st=d.createElement('style'); st.id='clmFechCss'; d.head.appendChild(st); }
-  var cores={}; Object.keys(CLM_FECH).forEach(function(k){ var c=(CLM_FECH[k]&&CLM_FECH[k].c)||'#9aa0a6'; cores[String(c).replace(/[^0-9a-f]/gi,'')]=c; });
-  var t=Object.keys(cores).map(function(k){ var c=cores[k]; return '.c2-cel:has(.fc-'+k+'){background:'+c+'38!important;border:2px solid '+c+'!important;box-shadow:inset 0 0 0 1px '+c+'55}'; }).join('');
+  var cores={}; Object.keys(CLM_FECH).forEach(function(k){ var c=clmFechCor(CLM_FECH[k]&&CLM_FECH[k].c); cores[String(c).replace(/[^0-9a-f]/gi,'')]=c; });
+  var t=Object.keys(cores).map(function(k){ var c=cores[k]; return '.c2-cel:has(.fc-'+k+'){background:'+c+'40!important;border:2px solid '+c+'!important;box-shadow:inset 0 0 0 1px '+c+'66,0 0 14px '+c+'33}'; }).join('');
   if(st.textContent!==t) st.textContent=t; }catch(e){} }
 function clmFechLer(){ return kvLer('datas-pagamento',null).then(function(v){ CLM_FECH=(v&&v.fechados)||{}; return CLM_FECH; },function(){ return CLM_FECH; }); }
-function clmFechTag(d,P){ var f=CLM_FECH[d]||CLM_FECH[String(d)]; if(!f) return ''; var c=f.c||'#9aa0a6';
-  return '<span class="c2-tag fech fc-'+String(c).replace(/[^0-9a-f]/gi,'')+'" style="background:'+c+';color:#fff;border:1px solid '+c+'" title="Dia fechado: '+P.esc(f.m||'')+' · não encaixar pagamentos">🔒 '+P.esc(f.m||'Fechado')+'</span>'; }
+function clmFechTag(d,P){ var f=CLM_FECH[d]||CLM_FECH[String(d)]; if(!f) return ''; var c=clmFechCor(f.c);
+  return '<span class="c2-tag fech fc-'+String(c).replace(/[^0-9a-f]/gi,'')+'" style="background:'+c+';color:#fff;border:1px solid '+c+'" title="Dia fechado: '+P.esc(f.m||'')+' · não encaixar pagamentos">🔒 '+P.esc(f.m||'Data fechada')+'</span>'; }
 function clmCarregar(){ return kvLer('cal-lembretes',null).then(function(v){ CLM.lista=(v&&v.length)?v:CLM_PADRAO.slice(); return CLM.lista; },function(){ CLM.lista=CLM_PADRAO.slice(); return CLM.lista; }); }
 /* feriados com nome: nacionais + bancários + locais DF/SP */
 function feriadosNomes(y){
@@ -41336,7 +41337,7 @@ function clmInstalar(w){
     var st=w.document.createElement('style');
     st.textContent='.c2-cel.q5{border:2px solid #ffb020!important;background:rgba(255,176,32,.13)!important}.c2-tag.q5{font-size:10px!important;padding:2px 7px!important;background:#ffb020!important;color:#1a1200!important;white-space:nowrap}'+
       '.c2-dn{flex-wrap:wrap}.c2-tag.fer{font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:999px;background:rgba(162,89,255,.18);color:#d4b8ff;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'+
-      '.c2-tag.fech{font-size:9.5px;font-weight:800;padding:1px 7px;border-radius:999px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 1px rgba(0,0,0,.35)}'+
+      '.c2-tag.fech{order:9;flex:1 0 100%;box-sizing:border-box;display:block;margin-top:4px;font-size:12.5px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;padding:5px 9px;border-radius:8px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 1px rgba(0,0,0,.35)}'+
       '.c2-cel:has(.c2-tag.fer){background:rgba(162,89,255,.07)}.c2-ev.k-outro b{color:#ffd27a}';
     w.document.head.appendChild(st);
     if(typeof w.TAB!=='undefined'&&w.TAB==='calendario'&&typeof w.render==='function') w.render();
@@ -41365,7 +41366,7 @@ function rspHtml(D,pdf){
   var h='<div class="rsp-k"><div class="rk red"><small>Pagar hoje</small><b>'+R(hjT)+'</b><span>'+nHj+' item(ns)</span></div><div class="rk"><small>Próximos 7 dias</small><b>'+R(semana-hjT)+'</b><span>até '+ddmm(D.dias[7].iso)+'</span></div>'+(D.venc.length?'<div class="rk bad"><small>Vencido sem pagar</small><b>'+R(D.venc.reduce(function(s,x){ return s+x.valor; },0))+'</b><span>'+D.venc.length+' item(ns)</span></div>':'')+'</div>';
   if(D.venc.length) h+='<h3 class="rsp-h bad">⚠ Vencido sem pagar</h3><table><thead><tr><th>Venceu</th><th>Pagamento</th><th>Empresa</th><th class="r">Valor</th></tr></thead><tbody>'+D.venc.map(function(x){ return '<tr><td>'+ddmm(x.d)+'</td><td><b>'+e(x.tipo)+'</b> '+e(x.nome)+'</td><td>'+e(x.empresa)+'</td><td class="r">'+R(x.valor)+'</td></tr>'; }).join('')+'</tbody></table>';
   D.dias.forEach(function(d,i){
-    var dt=new Date(d.iso+'T12:00:00'), tags=(d.q5?'<span class="tg q5">5º DIA ÚTIL · salários</span>':'')+((CLM_FECH[+d.iso.slice(8)])?'<span class="tg fech">🔒 Dia fechado · '+e(CLM_FECH[+d.iso.slice(8)].m||'')+'</span>':'')+(d.fer?'<span class="tg fer">🎌 '+e(d.fer.n)+' · '+e(d.fer.t)+'</span>':''), ab=d.l.filter(function(x){ return !x.pago; });
+    var dt=new Date(d.iso+'T12:00:00'), tags=(d.q5?'<span class="tg q5">5º DIA ÚTIL · salários</span>':'')+((CLM_FECH[+d.iso.slice(8)])?'<span class="tg fech" style="background:'+clmFechCor(CLM_FECH[+d.iso.slice(8)].c)+';color:#fff;border:0">🔒 Dia fechado · '+e(CLM_FECH[+d.iso.slice(8)].m||'')+'</span>':'')+(d.fer?'<span class="tg fer">🎌 '+e(d.fer.n)+' · '+e(d.fer.t)+'</span>':''), ab=d.l.filter(function(x){ return !x.pago; });
     if(!ab.length&&!tags&&i>0) return;
     h+='<h3 class="rsp-h'+(i===0?' hj':'')+'">'+(i===0?'Hoje · ':i===1?'Amanhã · ':'')+RSP_SEM[dt.getDay()]+', '+ddmm(d.iso)+tags+(tot(d.l)?'<em>'+R(tot(d.l))+'</em>':'')+'</h3>';
     if(!ab.length){ h+='<p class="rsp-v">'+(i===0?'Nada para pagar hoje.':'Nada para pagar.')+'</p>'; return; }
