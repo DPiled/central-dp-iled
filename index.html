@@ -41268,6 +41268,15 @@ var CLM_PADRAO=[
   {id:'xled',dia:2,t:'E-mail da X-LED · lembrete de pagamento',aj:'antecipa',ativo:true},
   {id:'bruno',dia:25,t:'Pagamento do Bruno · engenheiro civil',aj:'antecipa',ativo:true}
 ];
+/* dias fechados (Datas de pagamento): valem todo mês, para ninguém encaixar pagamento neles */
+var CLM_FECH={};
+function clmFechCss(w){ try{ var d=w.document, st=d.getElementById('clmFechCss'); if(!st){ st=d.createElement('style'); st.id='clmFechCss'; d.head.appendChild(st); }
+  var cores={}; Object.keys(CLM_FECH).forEach(function(k){ var c=(CLM_FECH[k]&&CLM_FECH[k].c)||'#9aa0a6'; cores[String(c).replace(/[^0-9a-f]/gi,'')]=c; });
+  var t=Object.keys(cores).map(function(k){ var c=cores[k]; return '.c2-cel:has(.fc-'+k+'){background:'+c+'38!important;border:2px solid '+c+'!important;box-shadow:inset 0 0 0 1px '+c+'55}'; }).join('');
+  if(st.textContent!==t) st.textContent=t; }catch(e){} }
+function clmFechLer(){ return kvLer('datas-pagamento',null).then(function(v){ CLM_FECH=(v&&v.fechados)||{}; return CLM_FECH; },function(){ return CLM_FECH; }); }
+function clmFechTag(d,P){ var f=CLM_FECH[d]||CLM_FECH[String(d)]; if(!f) return ''; var c=f.c||'#9aa0a6';
+  return '<span class="c2-tag fech fc-'+String(c).replace(/[^0-9a-f]/gi,'')+'" style="background:'+c+';color:#fff;border:1px solid '+c+'" title="Dia fechado: '+P.esc(f.m||'')+' · não encaixar pagamentos">🔒 '+P.esc(f.m||'Fechado')+'</span>'; }
 function clmCarregar(){ return kvLer('cal-lembretes',null).then(function(v){ CLM.lista=(v&&v.length)?v:CLM_PADRAO.slice(); return CLM.lista; },function(){ CLM.lista=CLM_PADRAO.slice(); return CLM.lista; }); }
 /* feriados com nome: nacionais + bancários + locais DF/SP */
 function feriadosNomes(y){
@@ -41315,10 +41324,11 @@ function clmInstalar(w){
       try{
         var y=w.CAL_YEAR, m=w.CAL_MONTH, dim=new Date(y,m+1,0).getDate();
         h=h.replace('<span class="c2-tag q5">5º útil</span>','<span class="c2-tag q5">5º DIA ÚTIL · salários</span>');
+        P.clmFechCss(w);
         for(var d=1;d<=dim;d++){
-          var iso=y+'-'+String(m+1).padStart(2,'0')+'-'+String(d).padStart(2,'0'), f=P.feriadoInfo(iso); if(!f) continue;
+          var iso=y+'-'+String(m+1).padStart(2,'0')+'-'+String(d).padStart(2,'0'), f=P.feriadoInfo(iso), fx=P.clmFechTag(d,P); if(!f&&!fx) continue;
           var alvo='<div class="c2-dn"><b>'+d+'</b>';
-          h=h.replace(alvo,alvo+'<span class="c2-tag fer" title="'+P.esc(f.n+' · '+f.t)+'">🎌 '+P.esc(f.n)+'</span>');
+          h=h.replace(alvo,alvo+(fx||'')+(f?'<span class="c2-tag fer" title="'+P.esc(f.n+' · '+f.t)+'">🎌 '+P.esc(f.n)+'</span>':''));
         }
       }catch(e){}
       return h;
@@ -41326,17 +41336,18 @@ function clmInstalar(w){
     var st=w.document.createElement('style');
     st.textContent='.c2-cel.q5{border:2px solid #ffb020!important;background:rgba(255,176,32,.13)!important}.c2-tag.q5{font-size:10px!important;padding:2px 7px!important;background:#ffb020!important;color:#1a1200!important;white-space:nowrap}'+
       '.c2-dn{flex-wrap:wrap}.c2-tag.fer{font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:999px;background:rgba(162,89,255,.18);color:#d4b8ff;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'+
+      '.c2-tag.fech{font-size:9.5px;font-weight:800;padding:1px 7px;border-radius:999px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 1px rgba(0,0,0,.35)}'+
       '.c2-cel:has(.c2-tag.fer){background:rgba(162,89,255,.07)}.c2-ev.k-outro b{color:#ffd27a}';
     w.document.head.appendChild(st);
     if(typeof w.TAB!=='undefined'&&w.TAB==='calendario'&&typeof w.render==='function') w.render();
   }catch(e){ console.warn('calendário lembretes',e); }
 }
-clmCarregar().then(function(){ vigiar('Calendário: lembretes e feriados',function(){ var w=janela('painel'); if(w&&pronto('painel')&&w.__cal2ok&&!w.__clmOk) clmInstalar(w); }); });
+Promise.all([clmCarregar(),clmFechLer()]).then(function(){ vigiar('Calendário: lembretes e feriados',function(){ var w=janela('painel'); if(w&&pronto('painel')&&w.__cal2ok&&!w.__clmOk) clmInstalar(w); }); });
 
 /* ---------- resumo de pagamentos (hoje + 7 dias) ---------- */
 var RSP={dados:null};
 function rspDados(){
-  return Promise.all([clmCarregar(),v92Painel()]).then(function(r){
+  return Promise.all([clmCarregar(),v92Painel(),clmFechLer()]).then(function(r){
     var w=r[1], ev={}; if(w){ try{ ev=w.calendarEventsForMonth()||{}; }catch(e){ ev={}; } }
     var hj=hoje(), dias=[], venc=[];
     for(var i=0;i<8;i++){ var iso=somaDias(hj,i), l=(ev[iso]||[]).map(function(e){ var t=v92Tipo(e.desc||e.label); return {tipo:e.lembrete?'Lembrete':t.r,nome:e.lembrete?(e.desc||'').replace(/^LEMBRETE - /,''):t.n,valor:parseFloat(e.valor)||0,empresa:e.empresa||'',pago:/cal-event-paid/.test(e.cls||'')&&!e.lembrete,lem:!!e.lembrete,antecip:!!e.antecip,obs:e.lembrete?e.obs:''}; });
@@ -41354,7 +41365,7 @@ function rspHtml(D,pdf){
   var h='<div class="rsp-k"><div class="rk red"><small>Pagar hoje</small><b>'+R(hjT)+'</b><span>'+nHj+' item(ns)</span></div><div class="rk"><small>Próximos 7 dias</small><b>'+R(semana-hjT)+'</b><span>até '+ddmm(D.dias[7].iso)+'</span></div>'+(D.venc.length?'<div class="rk bad"><small>Vencido sem pagar</small><b>'+R(D.venc.reduce(function(s,x){ return s+x.valor; },0))+'</b><span>'+D.venc.length+' item(ns)</span></div>':'')+'</div>';
   if(D.venc.length) h+='<h3 class="rsp-h bad">⚠ Vencido sem pagar</h3><table><thead><tr><th>Venceu</th><th>Pagamento</th><th>Empresa</th><th class="r">Valor</th></tr></thead><tbody>'+D.venc.map(function(x){ return '<tr><td>'+ddmm(x.d)+'</td><td><b>'+e(x.tipo)+'</b> '+e(x.nome)+'</td><td>'+e(x.empresa)+'</td><td class="r">'+R(x.valor)+'</td></tr>'; }).join('')+'</tbody></table>';
   D.dias.forEach(function(d,i){
-    var dt=new Date(d.iso+'T12:00:00'), tags=(d.q5?'<span class="tg q5">5º DIA ÚTIL · salários</span>':'')+(d.fer?'<span class="tg fer">🎌 '+e(d.fer.n)+' · '+e(d.fer.t)+'</span>':''), ab=d.l.filter(function(x){ return !x.pago; });
+    var dt=new Date(d.iso+'T12:00:00'), tags=(d.q5?'<span class="tg q5">5º DIA ÚTIL · salários</span>':'')+((CLM_FECH[+d.iso.slice(8)])?'<span class="tg fech">🔒 Dia fechado · '+e(CLM_FECH[+d.iso.slice(8)].m||'')+'</span>':'')+(d.fer?'<span class="tg fer">🎌 '+e(d.fer.n)+' · '+e(d.fer.t)+'</span>':''), ab=d.l.filter(function(x){ return !x.pago; });
     if(!ab.length&&!tags&&i>0) return;
     h+='<h3 class="rsp-h'+(i===0?' hj':'')+'">'+(i===0?'Hoje · ':i===1?'Amanhã · ':'')+RSP_SEM[dt.getDay()]+', '+ddmm(d.iso)+tags+(tot(d.l)?'<em>'+R(tot(d.l))+'</em>':'')+'</h3>';
     if(!ab.length){ h+='<p class="rsp-v">'+(i===0?'Nada para pagar hoje.':'Nada para pagar.')+'</p>'; return; }
@@ -41366,7 +41377,7 @@ function rspHtml(D,pdf){
 }
 var RSP_CSS='.rsp-k{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:4px 0 6px}.rk{border:1px solid #e2e3e7;border-top:3px solid #0d0d0f;border-radius:8px;padding:9px 12px;background:#fff}.rk small{display:block;font-size:10.5px;color:#666;text-transform:uppercase}.rk b{display:block;font-size:19px;margin:2px 0;color:#111}.rk span{font-size:11px;color:#666}.rk.red{border-top-color:#e10600}.rk.bad{border-top-color:#b3261e}.rk.bad b{color:#b3261e}'+
   '.rsp-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;margin:16px 0 6px;color:#111;text-transform:uppercase;letter-spacing:.03em}.rsp-h.hj{color:#d60000}.rsp-h.bad{color:#b3261e}.rsp-h em{margin-left:auto;font-style:normal;font-weight:800;color:#111;text-transform:none}'+
-  '.tg{font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;text-transform:none;letter-spacing:0}.tg.q5{background:#ffb020;color:#1a1200}.tg.fer{background:#efe5ff;color:#5b2aa8}'+
+  '.tg{font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;text-transform:none;letter-spacing:0}.tg.q5{background:#ffb020;color:#1a1200}.tg.fer{background:#efe5ff;color:#5b2aa8}.tg.fech{background:#ececf0;color:#333;border:1px dashed #888}'+
   '.rsp-box table{width:100%;border-collapse:collapse;font-size:12px;background:#fff;color:#111}.rsp-box th{background:#0d0d0f;color:#fff;text-align:left;padding:6px 8px;font-size:10.5px}.rsp-box td{padding:6px 8px;border-bottom:1px solid #e2e3e7;vertical-align:top}.rsp-box td small{color:#666}.rsp-box .r{text-align:right;white-space:nowrap}.rsp-box tr.lem td{background:#fff8e6}'+
   '.rsp-v{font-size:12.5px;color:#666;margin:2px 0}.rsp-tot{margin-top:14px;border:2px solid #e10600;border-radius:8px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;color:#111;background:#fff}.rsp-tot b{font-size:18px}';
 function rspAbrir(auto){
@@ -41477,6 +41488,13 @@ function calIrPara(k,nome,iso){
 try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v140'; })) NOVIDADES.unshift({v:'v140',data:'07/12/2026',itens:[
   ['💸','Cachê e serviço: enviado = pago','No calendário, nota liberada ao Financeiro já conta como paga ("Enviado ao Financeiro") e nunca aparece vencida.'],
   ['👆','Abrir o pagamento pelo calendário','Toque no dia e depois no pagamento: abre Férias, Rescisões ou Custos com a linha em destaque, ou a nota no Histórico das Notas fiscais.']
+]}); }catch(e){}
+
+/* quando a gestora fecha ou reabre um dia em Datas de pagamento, o calendário já mostra */
+(function(){ if(typeof dtGravarCfg!=='function') return; var _g=dtGravarCfg; dtGravarCfg=function(){ var r=_g.apply(this,arguments);
+  try{ CLM_FECH=(DT.cfg&&DT.cfg.fechados)||{}; var w=janela('painel'); if(w&&w.TAB==='calendario'&&typeof w.render==='function') w.render(); }catch(e){} return r; }; })();
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v149'; })) NOVIDADES.unshift({v:'v149',data:'08/12/2026',itens:[
+  ['🔒','Dias fechados no calendário','Os dias fechados em Datas de pagamento aparecem no calendário para todo mundo, pintados na cor escolhida e com o motivo, e também no resumo diário. Nesses dias não se encaixa pagamento.']
 ]}); }catch(e){}
 
 /* =====================================================================================
@@ -42188,7 +42206,7 @@ try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v=
 /* ================= v148 · "O que mudou" de cada um =================
    A partir da v135, a Andreia e a Karina só veem as novidades que são delas.
    As ferramentas da gestora (notas, permissões, gestão, relatórios) aparecem só para a Mirthes. */
-var NOV_EQUIPE=['Abertura das abas com imagem','Manual de processos','Feriados e 5º dia útil','Frase do dia em tela cheia','Seu dia (Andreia e Karina)','Pedir acesso','Visual padronizado','Comemoração','Sua semana','Recado da gestora','Pedir qualquer acesso'];
+var NOV_EQUIPE=['Dias fechados no calendário','Abertura das abas com imagem','Manual de processos','Feriados e 5º dia útil','Frase do dia em tela cheia','Seu dia (Andreia e Karina)','Pedir acesso','Visual padronizado','Comemoração','Sua semana','Recado da gestora','Pedir qualquer acesso'];
 (function(){ try{
   NOVIDADES.forEach(function(n){
     var num=parseInt(String(n.v).replace(/\D/g,''),10); if(!(num>=135)||n.__aud) return; n.__aud=true;
