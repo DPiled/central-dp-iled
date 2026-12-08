@@ -38691,7 +38691,7 @@ function cswUmIr(id){
     var f=CS.form, g=function(i){ var x=el(i); return x?x.value.trim():''; };
     var tipo=g('csFTipo').toUpperCase(), det=g('csFDet'), val=vfNum(g('csFVal')), comp=g('csFComp');
     if(!tipo){ aviso('Escolha o tipo de despesa.',true); return; }
-    if(!det){ aviso('Escreva o detalhe: uma descrição curta do que se trata.',true); var d=el('csFDet'); if(d) d.focus(); return; }
+    /* v150: detalhe opcional */
     if(val==null){ aviso('Informe o valor.',true); return; }
     if(!/^\d{4}-\d{2}$/.test(comp)){ aviso('Informe a competência (mês).',true); return; }
     var ini=g('csFIni'), fim=g('csFFim'), dias=g('csFDias');
@@ -42203,6 +42203,507 @@ try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v=
   ['👩‍💼','Gestão separada das Configurações','Menu → Gestão: usuários e permissões, pedidos de acesso, resumo da equipe, painel de gestão, relatório para a Diretoria, histórico e saúde do cadastro. Configurações ficou só com o sistema.'],
   ['🔑','Pedir qualquer acesso','A equipe pode pedir acesso a qualquer área que ainda não tenha. A Mirthes decide se libera ou não.']
 ]}); }catch(e){}
+
+/* =====================================================================================
+   v150 · CUSTOS ADICIONAIS SEM BUROCRACIA + RESUMO DO ANO
+   • Lançou = enviado ao Financeiro = pago (não existe mais "marcar como pago").
+   • Detalhe opcional · Vencimento opcional, sempre à vista · sem pedido de comprovante.
+   • Tipos prontos: Uniformes, Premiação, Exames, Cachês, Seguro de vida.
+   • 📅 Resumo do ano: tudo o que foi gasto, por tipo e por mês, com PDF no padrão ILED.
+   ===================================================================================== */
+var CS2_TIPOS=['UNIFORMES','PREMIAÇÃO','EXAMES','CACHÊS','SEGURO DE VIDA'];
+(function(){
+  var _tc=csTiposCad; csTiposCad=function(){ var l=_tc.apply(this,arguments)||[]; CS2_TIPOS.forEach(function(t){ if(l.indexOf(t)<0) l.push(t); }); return l; };
+  var _nv=csNovo; csNovo=function(){ var r=_nv.apply(this,arguments); try{ if(CS.form){ CS.form.cswComp=false; CS.form.cswEnvia=(CS.form.competencia===hoje().slice(0,7)); csDesenhar(); } }catch(e){} return r; };
+  var _fh=csFormHtml; csFormHtml=function(){
+    var f=CS.form||{}; f.cswAgendado=true;
+    var h=_fh.apply(this,arguments);
+    return h.replace('Detalhe (obrigatório)<input id="csFDet" required','Detalhe (opcional)<input id="csFDet"')
+      .replace('placeholder="Ex.: exame admissional do João"','placeholder="Ex.: camisetas do evento X (se quiser)"')
+      .replace('<span>Pagamento</span>','<span>Vencimento <small style="font-weight:400;opacity:.7">(opcional)</small></span>');
+  };
+  var _sv=csSalvar; csSalvar=function(){
+    try{ var f=CS.form, v=el('csFVenc'); if(f){ f.cswAgendado=!!(v&&v.value); f.cswComp=false; } var pc=el('csFPedeComp'); if(pc) pc.checked=false; }catch(e){}
+    return _sv.apply(this,arguments);
+  };
+  var st=document.createElement('style'); st.id='cs2Css';
+  st.textContent='.cs-form .csw-seg,.cs-form .csw-dia{display:none!important}.cs-form #csFVencW{display:block!important}.csw-ck:has(#csFPedeComp){display:none!important}'+
+    '.ca-box{width:min(1180px,100%)}.ca-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 12px}.ca-top select{font:inherit;padding:8px 10px;border-radius:10px;border:1px solid var(--line2);background:var(--panel2);color:var(--txt)}'+
+    '.ca-k{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px}.ca-k div{border:1px solid var(--line);border-radius:12px;padding:10px 14px}.ca-k small{display:block;color:var(--mut);font-size:11.5px;text-transform:uppercase}.ca-k b{font-size:20px}.ca-k .tot{border:2px solid #e10600}'+
+    '.ca-tw{overflow:auto;border:1px solid var(--line);border-radius:12px}.ca-t{border-collapse:collapse;width:100%;font-size:12.5px;white-space:nowrap}.ca-t th{background:#0d0d0f;color:#fff;padding:8px 9px;text-align:right;position:sticky;top:0}.ca-t th:first-child,.ca-t td:first-child{text-align:left;position:sticky;left:0;background:var(--panel,#16171b)}.ca-t th:first-child{background:#0d0d0f}'+
+    '.ca-t td{padding:7px 9px;border-top:1px solid var(--line);text-align:right}.ca-t td.z{color:var(--mut)}.ca-t tr.tt td{font-weight:800;border-top:2px solid #e10600}.ca-t td.col{font-weight:800}.ca-bar{display:inline-block;height:6px;border-radius:3px;background:#e10600;vertical-align:middle;margin-left:6px;opacity:.75}';
+  document.head.appendChild(st);
+  /* lançou = enviado = pago: grava já como enviado (com a data do vencimento, se tiver) */
+  var _su=csSalvarUm; csSalvarUm=function(r,msg){
+    try{ if(r&&!v9Sim(r.pasta)&&!(''+(r.financeiro||'')).trim()&&!csAcha(r.id)){ r.pasta='SIM'; r.financeiro=r.vencimento?fmtData(r.vencimento):csHojeBR(); } }catch(e){}
+    return _su.apply(this,arguments);
+  };
+  /* botão do resumo do ano na barra dos custos */
+  var _cd=csDesenhar; csDesenhar=function(){
+    var r=_cd.apply(this,arguments);
+    try{ var a=el('cpApp'), acs=a&&a.querySelector('.cp-acs');
+      if(acs&&!acs.querySelector('.ca-bt')){ var b=document.createElement('button'); b.type='button'; b.className='nm-b ca-bt'; b.textContent='📅 Resumo do ano'; b.title='Tudo o que foi gasto no ano, por tipo e por mês'; b.onclick=function(){ caAbrir(); }; acs.insertBefore(b,acs.firstChild.nextSibling); } }catch(e){}
+    return r;
+  };
+})();
+
+/* ---------- 📅 RESUMO DO ANO ---------- */
+var CA={ano:null,emp:''};
+var CA_MESES=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+function csTipoBase(r){ return String(csTipo(r)).split(/\s+[-–·]\s+/)[0].trim(); }
+function caTipo(r){ try{ return sxEhSST(r)?'SST (segurança do trabalho)':csTipoBase(r); }catch(e){ return csTipoBase(r); } }
+function caDados(){
+  var ano=String(CA.ano), M={}, T=Array(12).fill(0), E={}, tot=0, n=0;
+  (CS.dados||[]).forEach(function(r){
+    var m=csMes(r); if(!m||m.slice(0,4)!==ano) return; if(CA.emp&&(r.empresa||'')!==CA.emp) return;
+    var i=+m.slice(5,7)-1, v=v9Num(r.valor)||0, t=caTipo(r); if(i<0||i>11) return;
+    (M[t]=M[t]||Array(12).fill(0))[i]+=v; T[i]+=v; tot+=v; n++; var em=r.empresa||'Sem empresa'; E[em]=(E[em]||0)+v;
+  });
+  var tipos=Object.keys(M).map(function(t){ return {t:t,m:M[t],s:M[t].reduce(function(a,b){ return a+b; },0)}; }).sort(function(a,b){ return b.s-a.s; });
+  return {tipos:tipos,T:T,tot:tot,n:n,E:E};
+}
+function caTabela(D,pdf){
+  var R=function(v){ return v?moedaBR(v):'<span class="z">—</span>'; }, mx=D.tipos.length?D.tipos[0].s:0;
+  var h='<table class="ca-t"><thead><tr><th>Tipo de custo</th>'+CA_MESES.map(function(m){ return '<th>'+m+'</th>'; }).join('')+'<th>Total do ano</th><th>%</th></tr></thead><tbody>';
+  D.tipos.forEach(function(x){ h+='<tr><td>'+esc(x.t)+'</td>'+x.m.map(function(v){ return '<td'+(v?'':' class="z"')+'>'+(v?moedaBR(v):'—')+'</td>'; }).join('')+'<td class="col">'+moedaBR(x.s)+(pdf?'':'<span class="ca-bar" style="width:'+Math.max(4,Math.round(x.s/(mx||1)*60))+'px"></span>')+'</td><td>'+(D.tot?Math.round(x.s/D.tot*1000)/10:0).toLocaleString('pt-BR')+'%</td></tr>'; });
+  h+='<tr class="tt"><td>TOTAL</td>'+D.T.map(function(v){ return '<td>'+(v?moedaBR(v):'—')+'</td>'; }).join('')+'<td class="col">'+moedaBR(D.tot)+'</td><td>100%</td></tr></tbody></table>';
+  return h;
+}
+function caAbrir(ano){
+  CA.ano=ano||CA.ano||+((CS.todos?hoje():(CS.mes||hoje())).slice(0,4));
+  var anos={}; (CS.dados||[]).forEach(function(r){ var m=csMes(r); if(m) anos[m.slice(0,4)]=1; }); anos[CA.ano]=1;
+  var emps={}; (CS.dados||[]).forEach(function(r){ if(r.empresa) emps[r.empresa]=1; });
+  var D=caDados(), meses=D.T.filter(function(v){ return v; }).length, maior=D.tipos[0];
+  var h='<div class="imp-box ca-box"><div class="lp-top"><div><h2>📅 Custos adicionais do ano</h2><p>Tudo o que foi lançado em Custos adicionais (inclui SST e teste prático), somado por tipo e por mês de competência.</p></div>'+
+    '<div style="display:flex;gap:8px"><button type="button" class="nm2-b" onclick="caPdf()">🖨 PDF</button><button type="button" class="nm2-b ghost" onclick="el(\'caOv\').classList.remove(\'on\')">Fechar</button></div></div>'+
+    '<div class="ca-top"><label>Ano <select onchange="caAbrir(+this.value)">'+Object.keys(anos).sort().reverse().map(function(a){ return '<option'+(+a===CA.ano?' selected':'')+'>'+a+'</option>'; }).join('')+'</select></label>'+
+    '<label>Empresa <select onchange="CA.emp=this.value;caAbrir()"><option value="">Todas</option>'+Object.keys(emps).sort().map(function(x){ return '<option'+(x===CA.emp?' selected':'')+'>'+esc(x)+'</option>'; }).join('')+'</select></label></div>'+
+    '<div class="ca-k"><div class="tot"><small>Total gasto em '+CA.ano+'</small><b>'+moedaBR(D.tot)+'</b></div><div><small>Média dos meses com gasto</small><b>'+moedaBR(meses?D.tot/meses:0)+'</b></div><div><small>Maior gasto</small><b style="font-size:15px">'+(maior?esc(maior.t)+' · '+moedaBR(maior.s):'—')+'</b></div><div><small>Lançamentos</small><b>'+D.n+'</b></div></div>'+
+    (D.n?'<div class="ca-tw">'+caTabela(D)+'</div>':'<p class="vazio">Nenhum custo lançado em '+CA.ano+(CA.emp?' para '+esc(CA.emp):'')+'.</p>');
+  var ks=Object.keys(D.E).sort(function(a,b){ return D.E[b]-D.E[a]; });
+  if(!CA.emp&&ks.length>1) h+='<h3 style="margin:16px 0 6px;font-size:14px">Por empresa</h3><div class="ca-k">'+ks.map(function(k){ return '<div><small>'+esc(k)+'</small><b style="font-size:16px">'+moedaBR(D.E[k])+'</b></div>'; }).join('')+'</div>';
+  modal2('caOv',h+'</div>');
+}
+function caPdf(){
+  var D=caDados(), ks=Object.keys(D.E).sort(function(a,b){ return D.E[b]-D.E[a]; });
+  var css='@page{size:A4 landscape;margin:10mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#111}'+
+    '.top{background:#0d0d0f;color:#fff;display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:4px solid #e10600}.top img{height:34px}.top h1{margin:0;font-size:16px}.top p{margin:3px 0 0;color:#bbb;font-size:10.5px}.cx{padding:12px 20px}'+
+    '.ca-t{border-collapse:collapse;width:100%;font-size:9.5px}.ca-t th{background:#0d0d0f;color:#fff;padding:6px 5px;text-align:right}.ca-t th:first-child,.ca-t td:first-child{text-align:left}.ca-t td{padding:5px;border-bottom:1px solid #e3e3e8;text-align:right}.ca-t td.z,.z{color:#aaa}.ca-t tr.tt td{font-weight:800;border-top:2px solid #e10600}.ca-t td.col{font-weight:800}'+
+    '.tot{display:inline-block;margin:0 0 10px;border:2px solid #e10600;border-radius:8px;padding:8px 14px}.tot small{display:block;font-size:9.5px;color:#666;text-transform:uppercase}.tot b{font-size:18px}.emp{margin-top:10px;font-size:10.5px}.emp span{display:inline-block;margin:0 14px 4px 0}';
+  var html='<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Custos adicionais '+CA.ano+'</title><style>'+css+'</style></head><body>'+
+    '<div class="top"><img src="'+NM_LOGO+'" alt="ILED"><div><h1>Custos adicionais · '+CA.ano+(CA.emp?' · '+esc(CA.emp):'')+'</h1><p>Por tipo e mês de competência · emitido em '+nm2Br(hoje())+'</p></div></div><div class="cx">'+
+    '<div class="tot"><small>Total gasto no ano</small><b>'+moedaBR(D.tot)+'</b></div>'+caTabela(D,true)+
+    (!CA.emp&&ks.length>1?'<div class="emp"><b>Por empresa:</b> '+ks.map(function(k){ return '<span>'+esc(k)+': <b>'+moedaBR(D.E[k])+'</b></span>'; }).join('')+'</div>':'')+
+    '</div><script>window.onload=function(){ setTimeout(function(){ window.print(); },300); };<\/script></body></html>';
+  var w=window.open('','_blank'); if(!w){ aviso('O navegador bloqueou a janela do PDF.',true); return; } w.document.open(); w.document.write(html); w.document.close();
+}
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v150'; })) NOVIDADES.unshift({v:'v150',data:'08/12/2026',itens:[
+  ['💸','Custos adicionais mais rápidos','Lançou, está enviado ao Financeiro (= pago). Detalhe e vencimento são opcionais e não pede mais comprovante. Tipos prontos: Uniformes, Premiação, Exames, Cachês e Seguro de vida.'],
+  ['🧾','Tela dos custos mais limpa','Total do mês e quanto foi em cada tipo (com %) em cima; a lista sai agrupada por tipo com o centro de custo, e as colunas vazias somem.'],
+  ['📅','Resumo do ano dos custos','Custos adicionais → 📅 Resumo do ano: o total gasto por tipo e por mês, por empresa, com PDF.']
+]}); }catch(e){}
+
+/* ---------- 📥 IMPORTAR EM LOTE (relatórios do Financeiro) ----------
+   Cole o texto do jeito que vem:
+     Sistema RH
+     - Fevereiro: R$ 2.174,00
+     - Março a Julho: R$ 2.173,00/mês
+   (linha sem "-" = tipo do custo; "- Mês" ou "- Mês a Mês" = valor por mês de competência)
+   Também aceita linhas "Tipo; mês; valor" (mês = 03/2026, 2026-03 ou Março). */
+var CI={txt:'',ano:null,emp:'',linhas:[]};
+var CI_MES={janeiro:1,jan:1,fevereiro:2,fev:2,'março':3,marco:3,mar:3,abril:4,abr:4,maio:5,mai:5,junho:6,jun:6,julho:7,jul:7,agosto:8,ago:8,setembro:9,set:9,outubro:10,out:10,novembro:11,nov:11,dezembro:12,dez:12};
+function ciMes(s){ s=String(s||'').trim().toLowerCase(); var m;
+  if((m=s.match(/^(\d{4})-(\d{1,2})$/))) return {a:+m[1],m:+m[2]};
+  if((m=s.match(/^(\d{1,2})\/(\d{4})$/))) return {a:+m[2],m:+m[1]};
+  if((m=s.match(/^([a-zçã]+)(?:\s*(?:de|\/)?\s*(\d{4}))?$/))&&CI_MES[m[1]]) return {a:m[2]?+m[2]:null,m:CI_MES[m[1]]};
+  return null; }
+function ciValor(s){ var m=String(s||'').replace(/\/\s*m[eê]s/i,'').match(/-?[\d.]+,\d{1,2}|-?\d+(?:\.\d+)?/); if(!m) return null; var t=m[0]; if(t.indexOf(',')>=0) t=t.replace(/\./g,'').replace(',','.'); var v=parseFloat(t); return isNaN(v)?null:Math.round(v*100)/100; }
+var CI_RX_MES='(?:janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)(?:\\s*(?:de|\\/)?\\s*\\d{4})?|\\d{1,2}\\/\\d{4}|\\d{4}-\\d{1,2}';
+function ciItem(l){
+  var t=l.replace(/\s+/g,' ').trim(), rx=new RegExp('(?<![a-zà-úç])('+CI_RX_MES+')(?![a-zà-úç])(?:\\s+(?:a|até|ate|à)\\s+('+CI_RX_MES+')(?![a-zà-úç]))?','i'), m=t.match(rx); if(!m) return null;
+  var resto=t.slice(m.index+m[0].length), vals=resto.match(/-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}/g); if(!vals) return null;
+  var a=ciMes(m[1]), b=m[2]?ciMes(m[2]):null; if(!a||(m[2]&&!b)) return null;
+  var antes=t.slice(0,m.index).replace(/^[-•*\s]+/,'').replace(/[\s|:;\-–]+$/,'').trim();
+  return {tipo:antes&&!/^\d+$/.test(antes)?antes.toUpperCase():'',a:a,b:b,v:ciValor(vals[vals.length-1])};
+}
+/* PDF: junta as palavras de cada linha (pela altura) e põe no quadro para conferir e corrigir */
+function ciPdf(inp){
+  var fs=[].slice.call(inp.files||[]); if(fs.length>1||fs.length&&/\.pdf$/i.test(fs[0].name)&&false){} if(fs.length>1) return ciPdfVarios(fs,inp);
+  var f=fs[0]; if(!f) return; var bt=el('ciPdfBt'); if(bt) bt.textContent='Lendo o PDF…';
+  f.arrayBuffer().then(function(buf){ return nmPdfLib().then(function(lib){ return lib.getDocument({data:buf}).promise; }); }).then(function(pdf){
+    var ps=[]; for(var i=1;i<=pdf.numPages;i++) ps.push(pdf.getPage(i).then(function(pg){ return pg.getTextContent(); }));
+    return Promise.all(ps);
+  }).then(function(pages){
+    var linhas=[];
+    pages.forEach(function(tc){ var L={};
+      tc.items.forEach(function(it){ if(!it.str||!it.str.trim()) return; var y=Math.round(it.transform[5]/3)*3; (L[y]=L[y]||[]).push({x:it.transform[4],s:it.str}); });
+      Object.keys(L).map(Number).sort(function(a,b){ return b-a; }).forEach(function(y){ linhas.push(L[y].sort(function(a,b){ return a.x-b.x; }).map(function(o){ return o.s.trim(); }).join(' ').replace(/\s+/g,' ')); });
+    });
+    var fat=ciFatura(linhas); if(fat){ ciFaturasTexto([fat]); return; } var t=ciResumoPorMes(linhas)||linhas.join('\n'); CI.txt=(CI.txt?CI.txt+'\n\n':'')+t; var ta=el('ciTxt'); if(ta) ta.value=CI.txt; ciPrevia();
+    aviso('📄 PDF lido: confira o texto e corrija o que precisar antes de lançar.');
+  }).catch(function(e){ console.warn(e); aviso('Não consegui ler este PDF. Se for imagem (escaneado), digite os valores no quadro.',true); })
+    .then(function(){ if(bt) bt.textContent='📄 Ler um PDF'; inp.value=''; });
+}
+/* relatório de lançamentos (ex.: FacilFinance): uma linha por pagamento com data e valor.
+   O que importa é quanto foi pago no mês, não para quem: soma por mês do pagamento. */
+function ciResumoPorMes(linhas){
+  var rx=/(\d{2})\/(\d{2})\/(\d{4}).*?(-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})\s*$/, M={}, n=0;
+  linhas.forEach(function(l){ var m=l.match(rx); if(!m||/total|saldo/i.test(l)) return; var k=m[3]+'-'+m[2]; M[k]=(M[k]||0)+ciValor(m[4]); n++; });
+  if(n<5) return null;
+  var todo=linhas.join(' ').toUpperCase(), nome=/CACH/.test(todo)?'CACHÊS':'RELATÓRIO DO FINANCEIRO';
+  var nomes=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+  aviso('📄 '+n+' pagamentos encontrados: somei por mês do pagamento.');
+  return nome+'\n'+Object.keys(M).sort().map(function(k){ return '- '+nomes[+k.slice(5)-1]+' '+k.slice(0,4)+': R$ '+cxMoeda(Math.round(M[k]*100)/100); }).join('\n');
+}
+/* lê o texto de um PDF em linhas */
+function ciPdfLinhas(f){ return f.arrayBuffer().then(function(buf){ return nmPdfLib().then(function(lib){ return lib.getDocument({data:buf}).promise; }); }).then(function(pdf){
+  var ps=[]; for(var i=1;i<=pdf.numPages;i++) ps.push(pdf.getPage(i).then(function(pg){ return pg.getTextContent(); }));
+  return Promise.all(ps).then(function(pages){ var linhas=[]; pages.forEach(function(tc){ var L={};
+    tc.items.forEach(function(it){ if(!it.str||!it.str.trim()) return; var y=Math.round(it.transform[5]/3)*3; (L[y]=L[y]||[]).push({x:it.transform[4],s:it.str}); });
+    Object.keys(L).map(Number).sort(function(a,b){ return b-a; }).forEach(function(y){ linhas.push(L[y].sort(function(a,b){ return a.x-b.x; }).map(function(o){ return o.s.trim(); }).join(' ').replace(/\s+/g,' ')); }); }); return linhas; }); }); }
+/* fatura (ex.: Icatu "Kit de Faturamento"): competência, valor a pagar, vencimento e a empresa pelo CNPJ */
+var CI_CNPJ={'19751595000145':'ILED','49331067000106':'ILED SP','28987045000110':'NEW','11246351000101':'RED','66023926000100':'X LED'};
+function ciFatura(linhas){
+  var t=linhas.join('\n').replace(/\b((?:[A-ZÀ-Ú] ){2,}[A-ZÀ-Ú])\b/g,function(m){ return m.replace(/ /g,''); });
+  var c=t.match(/COMPET[ÊE]NCIA:?\s*De\s*(\d{2})\/(\d{2})\/(\d{4})/i)||t.match(/Vig[êe]ncia\s*De\s*(\d{2})\/(\d{2})\/(\d{4})/i); if(!c) return null;
+  var v=t.match(/Pr[êe]mio a Pagar\s*R\$\s*([\d.]+,\d{2})/i)||t.match(/Valor do Documento[\s\S]{0,80}?([\d.]+,\d{2})/i)||t.match(/Total a pagar\s*R?\$?\s*([\d.]+,\d{2})/i); if(!v) return null;
+  var ve=t.match(/vencimento [ée]\s*(\d{2})\/(\d{2})\/(\d{4})/i)||t.match(/VENCIMENTO:?\s*(\d{2})\/(\d{2})\/(\d{4})/);
+  var cn=(t.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/g)||[]).map(function(x){ return x.replace(/\D/g,''); }).filter(function(x){ return x!=='42283770000139'; });
+  var emp='', curto='';
+  cn.some(function(d){ var e=((typeof CADASTRO!=='undefined'&&CADASTRO&&CADASTRO.empresas)||[]).find(function(x){ return x.cnpj&&String(x.cnpj).replace(/\D/g,'')===d; });
+    if(e){ emp=e.nome; } if(CI_CNPJ[d]){ curto=CI_CNPJ[d]; if(!emp) emp=ciEmpAuto(curto); } return emp||curto; });
+  var tipo=/seguro\s+de\s+vida|icatu/i.test(t)?'SEGURO DE VIDA':(/plano de sa[uú]de/i.test(t)?'PLANO DE SAÚDE':'FATURA');
+  return {tipo:tipo+(curto?' - '+curto:(emp?' - '+emp:'')),a:+c[3],m:+c[2],v:ciValor(v[1]),venc:ve?ve[3]+'-'+ve[2]+'-'+ve[1]:'',emp:emp};
+}
+function ciFaturasTexto(F){
+  CI.venc=CI.venc||{}; CI.empTit=CI.empTit||{}; var nomes=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'], G={}, ord=[];
+  F.sort(function(a,b){ return (a.tipo.localeCompare(b.tipo))||(a.a*12+a.m)-(b.a*12+b.m); }).forEach(function(f){ if(!G[f.tipo]){ G[f.tipo]=[]; ord.push(f.tipo); } G[f.tipo].push(f);
+    var k=f.tipo.toUpperCase()+'|'+f.a+'-'+String(f.m).padStart(2,'0'); if(f.venc) CI.venc[k]=f.venc; if(f.emp) CI.empTit[f.tipo.toUpperCase()]=f.emp; });
+  var txt=ord.map(function(t){ return t+'\n'+G[t].map(function(f){ return '- '+nomes[f.m-1]+' '+f.a+': R$ '+cxMoeda(f.v); }).join('\n'); }).join('\n\n');
+  CI.ant=false; CI.txt=(CI.txt?CI.txt+'\n\n':'')+txt; var ta=el('ciTxt'); if(ta) ta.value=CI.txt; ciPrevia();
+  aviso('📄 '+F.length+' fatura(s) lida(s): competência, valor e vencimento de cada uma.');
+}
+function ciPdfVarios(fs,inp){
+  var bt=el('ciPdfBt'); if(bt) bt.firstChild.textContent='Lendo '+fs.length+' PDFs…';
+  var fat=[], outros=[];
+  fs.reduce(function(p,f){ return p.then(function(){ return ciPdfLinhas(f).then(function(L){ var x=ciFatura(L); if(x) fat.push(x); else outros.push(f.name); },function(){ outros.push(f.name); }); }); },Promise.resolve())
+    .then(function(){ if(fat.length) ciFaturasTexto(fat); if(outros.length) aviso('Não reconheci como fatura: '+outros.slice(0,3).join(', ')+(outros.length>3?'…':'')+'. Abra um de cada vez.',true); })
+    .then(function(){ if(bt) bt.firstChild.textContent='📄 Ler PDF (um ou vários)'; inp.value=''; });
+}
+function ciLer(){
+  var ano=+CI.ano, tipo='', out=[], erros=[];
+  String(CI.txt||'').split(/\r?\n/).forEach(function(ln,i){
+    var l=ln.trim(); if(!l) return;
+    if(/;/.test(l)&&!/^[-•*]/.test(l)){ var p=l.split(';').map(function(x){ return x.trim(); }); var mm=ciMes(p[1]), v=ciValor(p[2]);
+      if(p[0]&&mm&&v!=null){ out.push({tipo:p[0].toUpperCase(),a:mm.a||ano,m:mm.m,v:v,det:p[3]||'',emp:p[4]||''}); } else erros.push(i+1); return; }
+    var it=ciItem(l);
+    if(!it){ if(ciValor(l)==null||!/\d,\d{2}/.test(l)) tipo=l.replace(/^[-•*\s]+/,'').replace(/[:\-–|]+$/,'').trim().toUpperCase(); else erros.push(i+1); return; }
+    var tp=it.tipo||tipo; if(!tp){ erros.push(i+1); return; }
+    var a=it.a, b=it.b||it.a, ya=a.a||ano, yb=b.a||ya;
+    for(var k=ya*12+a.m-1;k<=yb*12+b.m-1;k++) out.push({tipo:tp,a:Math.floor(k/12),m:k%12+1,v:it.v,det:'',emp:''});
+  });
+  var hj=String(CS.dados.length);
+  out.forEach(function(x){ x.comp=x.a+'-'+String(x.m).padStart(2,'0');
+    x.dup=(CS.dados||[]).some(function(r){ return csMes(r)===x.comp&&chaveNome(csTipo(r))===chaveNome(x.tipo)&&Math.abs((v9Num(r.valor)||0)-x.v)<0.01; });
+    x.ok=!x.dup; });
+  CI.linhas=out; CI.erros=erros; return out;
+}
+function ciAbrir(){
+  if(!csPodeEd()){ aviso('Sem permissão para lançar custos.',true); return; }
+  CI.ano=CI.ano||+(CS.mes||hoje()).slice(0,4);
+  var e=esc;
+  var h='<div class="imp-box ca-box"><div class="lp-top"><div><h2>📥 Importar custos em lote</h2><p>Cole o relatório do Financeiro. Uma linha com o nome do custo e, embaixo, os meses com o valor. Cada mês vira um lançamento na competência (01 a 30 daquele mês), já como enviado ao Financeiro.</p></div><button type="button" class="nm2-b ghost" onclick="el(\'ciOv\').classList.remove(\'on\')">Fechar</button></div>'+
+    '<div class="ca-top"><label>Ano <select id="ciAno" onchange="CI.ano=+this.value;ciPrevia()">'+[0,1,2].map(function(i){ var a=+hoje().slice(0,4)-i; return '<option'+(a===CI.ano?' selected':'')+'>'+a+'</option>'; }).join('')+'</select></label>'+
+    '<label class="csw-ck" title="Ex.: seguro de vida pago em fevereiro é de janeiro"><input type="checkbox"'+(CI.ant?' checked':'')+' onchange="CI.ant=this.checked;ciPrevia()"> 📅 Pago no mês seguinte (lançar no mês anterior)</label>'+
+    '<label>Centro de custo (todos) <select id="ciEmp" onchange="CI.emp=this.value;CI.linhas.forEach(function(x){ x.emp=CI.emp; });ciRender()">'+v9OptEmp(CI.emp)+'</select></label></div>'+
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><label class="nm2-b" id="ciPdfBt" style="cursor:pointer">📄 Ler PDF (um ou vários)<input type="file" accept="application/pdf" style="display:none" onchange="ciPdf(this)"></label><small style="color:var(--mut)">O texto do PDF aparece no quadro abaixo: corrija ali (nomes, meses, valores) e apague o que não for custo. A prévia atualiza sozinha.</small></div>'+
+    '<textarea id="ciTxt" style="width:100%;min-height:170px;font:inherit;font-size:14px;padding:12px;border-radius:12px;border:1px solid var(--line2);background:var(--panel2);color:var(--txt)" placeholder="Sistema RH&#10;- Fevereiro: R$ 2.174,00&#10;- Março a Julho: R$ 2.173,00/mês&#10;&#10;Cachês&#10;- Janeiro: R$ 48.300,00" oninput="CI.txt=this.value;clearTimeout(CI.t);CI.t=setTimeout(ciPrevia,250)">'+e(CI.txt||'')+'</textarea>'+
+    '<div id="ciPrev" style="margin-top:12px"></div></div>';
+  modal2('ciOv',h); ciPrevia();
+}
+function ciPrevia(){ ciLer(); if(CI.ant){ CI.linhas.forEach(function(x){ x.m--; if(x.m<1){ x.m=12; x.a--; } x.comp=x.a+'-'+String(x.m).padStart(2,'0'); }); ciDupl(); } var g=el('ciEmp'); CI.linhas.forEach(function(x){ if(!x.emp) x.emp=ciEmpAuto(x.tipo)||(g&&g.value)||''; }); ciRender(); }
+/* nome do custo cita a empresa (ILED, ILED SP, NEW, RED, X LED)? já escolhe o centro de custo */
+function ciEmpAuto(t){
+  var u=' '+chaveNome(t||'')+' ', L=v9Empresas(), k=function(rx){ return L.find(function(e){ return rx.test(' '+chaveNome(e)+' '); })||''; };
+  if(/ RED /.test(u)) return k(/ RED /);
+  if(/ NEW /.test(u)) return k(/ NEW /);
+  if(/ X ?LED /.test(u)) return k(/ X ?LED /);
+  if(/ SP | SAO PAULO /.test(u)) return k(/ SP | PAULO /);
+  if(/ ILED | DF | BRASILIA /.test(u)) return k(/ BRASILIA | DF /)||L.find(function(e){ var c=' '+chaveNome(e)+' '; return / ILED /.test(c)&&!/ SP | PAULO | NEW /.test(c); })||'';
+  return '';
+}
+/* prévia editável: nome do custo e centro de custo (empresa) por grupo ou por linha; valor por linha */
+function ciRender(){
+  var box=el('ciPrev'); if(!box) return; var L=CI.linhas, e=esc;
+  if(!L.length){ box.innerHTML='<p class="vazio">'+(CI.txt?'Não reconheci nenhum lançamento. Confira o formato do exemplo.':'Cole o texto acima ou leia um PDF para ver a prévia.')+'</p>'; return; }
+  var tipos={}, ordem=[]; L.forEach(function(x){ if(!tipos[x.tipo]){ tipos[x.tipo]=[]; ordem.push(x.tipo); } tipos[x.tipo].push(x); });
+  var sel=L.filter(function(x){ return x.ok; }), tot=sel.reduce(function(a,x){ return a+x.v; },0);
+  var emps=v9Empresas(), opt=function(v){ var l=emps.slice(); if(v&&l.indexOf(v)<0) l.unshift(v); return '<option value="">— sem centro de custo —</option>'+l.map(function(x){ return '<option'+(x===v?' selected':'')+'>'+e(x)+'</option>'; }).join(''); };
+  var inp='font:inherit;padding:5px 8px;border-radius:8px;border:1px solid var(--line2);background:var(--panel2);color:var(--txt)';
+  var h='<div class="ca-k"><div class="tot"><small>Vai lançar</small><b id="ciTot">'+sel.length+' · '+moedaBR(tot)+'</b></div>'+(L.length-L.filter(function(x){ return !x.dup; }).length?'<div><small>Já existiam (desmarcados)</small><b>'+L.filter(function(x){ return x.dup; }).length+'</b></div>':'')+(CI.erros&&CI.erros.length?'<div><small>Linhas não entendidas</small><b style="color:#ff9a9d">'+CI.erros.join(', ')+'</b></div>':'')+'</div>';
+  h+='<p style="font-size:12.5px;color:var(--mut);margin:0 0 8px">✏️ Corrija aqui o <b>nome do custo</b> e o <b>centro de custo</b> (do grupo inteiro na linha escura ou de cada mês), e os valores. Se mexer no texto de cima, a prévia é refeita.</p>';
+  h+='<div class="ca-tw"><table class="ca-t"><thead><tr><th></th><th style="text-align:left">Competência</th><th style="text-align:left">Centro de custo</th><th>Valor</th><th style="text-align:left">Situação</th></tr></thead><tbody>';
+  ordem.forEach(function(t,gi){ var G=tipos[t], s=G.reduce(function(a,x){ return a+x.v; },0), ce=G.every(function(x){ return x.emp===G[0].emp; })?G[0].emp:'';
+    h+='<tr class="tt"><td></td><td colspan="2" style="text-align:left"><input value="'+e(t)+'" title="Nome do custo" style="'+inp+';width:min(320px,100%);font-weight:800;text-transform:uppercase" onchange="ciRenomear('+gi+',this.value)"> '+
+      '<select style="'+inp+'" title="Centro de custo do grupo todo" onchange="ciEmpGrupo('+gi+',this.value)">'+opt(ce)+'</select></td><td>'+moedaBR(s)+'</td><td style="text-align:left;font-weight:400;color:var(--mut)">'+G.length+' mês(es)</td></tr>';
+    G.forEach(function(x){ var i=L.indexOf(x);
+      h+='<tr><td style="text-align:center"><input type="checkbox"'+(x.ok?' checked':'')+' onchange="CI.linhas['+i+'].ok=this.checked;ciTotal()"></td><td style="text-align:left">'+CA_MESES[x.m-1]+'/'+x.a+'</td>'+
+        '<td style="text-align:left"><select style="'+inp+'" onchange="CI.linhas['+i+'].emp=this.value">'+opt(x.emp)+'</select></td>'+
+        '<td><input value="'+cxMoeda(x.v)+'" inputmode="decimal" style="'+inp+';width:110px;text-align:right" onchange="var v=vfNum(this.value);if(v!=null){CI.linhas['+i+'].v=v;ciTotal();}"></td><td style="text-align:left">'+(x.dup?'⚠️ já lançado':'novo')+'</td></tr>'; });
+  });
+  h+='</tbody></table></div><div style="display:flex;justify-content:flex-end;margin-top:12px"><button type="button" class="nm2-b pri" id="ciBt" onclick="ciSalvar()">📥 Lançar</button></div>';
+  box.innerHTML=h; ciTotal();
+}
+function ciGrupo(gi){ var o=[]; CI.linhas.forEach(function(x){ if(o.indexOf(x.tipo)<0) o.push(x.tipo); }); return o[gi]; }
+function ciRenomear(gi,novo){ var t=ciGrupo(gi), n=String(novo||'').trim().toUpperCase(); if(!n||!t) return; CI.linhas.forEach(function(x){ if(x.tipo===t) x.tipo=n; }); ciDupl(); ciRender(); }
+function ciEmpGrupo(gi,emp){ var t=ciGrupo(gi); CI.linhas.forEach(function(x){ if(x.tipo===t) x.emp=emp; }); ciRender(); }
+function ciDupl(){ CI.linhas.forEach(function(x){ var d=(CS.dados||[]).some(function(r){ return csMes(r)===x.comp&&chaveNome(csTipo(r))===chaveNome(x.tipo)&&Math.abs((v9Num(r.valor)||0)-x.v)<0.01; }); if(d!==x.dup){ x.dup=d; x.ok=!d; } }); }
+function ciTotal(){ var sel=CI.linhas.filter(function(x){ return x.ok; }), n=sel.length, t=sel.reduce(function(a,x){ return a+x.v; },0), b=el('ciBt'), k=el('ciTot'); if(b) b.textContent='📥 Lançar '+n+' custo(s) · '+moedaBR(t); if(k) k.textContent=n+' · '+moedaBR(t); }
+function ciSalvar(){
+  var L=CI.linhas.filter(function(x){ return x.ok; }); if(!L.length){ aviso('Nada marcado para lançar.',true); return; }
+  var emp=(el('ciEmp')||{}).value||'', hj=csHojeBR();
+  var rows=L.map(function(x){ return {id:cxUUID(),descricao:x.tipo+(x.det?' - '+x.det:''),empresa:x.emp||null,competencia:x.comp,valor:x.v,vencimento:null,colaborador:null,pasta:'SIM',financeiro:hj,obs:((CI.venc||{})[x.tipo+'|'+x.comp]?'Fatura · pago em '+fmtData((CI.venc||{})[x.tipo+'|'+x.comp])+' · ':'')+'Importado em '+hj}; });
+  var b=el('ciBt'); if(b){ b.disabled=true; b.textContent='Lançando…'; }
+  v9Gravar(rows).then(function(){ return csCarregar(); }).then(function(){
+    CS2_TIPOS=CS2_TIPOS.concat(L.map(function(x){ return x.tipo; })).filter(function(x,i,a){ return a.indexOf(x)===i; });
+    el('ciOv').classList.remove('on'); CI.txt=''; CI.venc={}; CI.empTit={}; aviso('✓ '+rows.length+' custo(s) lançado(s).'); try{ csDesenhar(); }catch(e){}
+    try{ sb.from('dp_logs').insert({id:cxUUID(),tabela:'custos',registro_id:'lote',colaborador:'',campo:'importação em lote',valor_antigo:'',valor_novo:rows.length+' lançamentos · '+moedaBR(rows.reduce(function(a,r){ return a+r.valor; },0)),usuario:(EU&&EU.nome)||'',quando:new Date().toISOString()}).then(function(){},function(){}); }catch(e){}
+  }).catch(function(e){ if(b){ b.disabled=false; ciTotal(); } aviso('Não consegui lançar: '+((e&&e.message)||'verifique a internet').slice(0,80),true); });
+}
+(function(){
+  var _cd=csDesenhar; csDesenhar=function(){
+    var r=_cd.apply(this,arguments);
+    try{ var a=el('cpApp'), acs=a&&a.querySelector('.cp-acs');
+      if(acs&&csPodeEd()&&!acs.querySelector('.ci-bt')){ var b=document.createElement('button'); b.type='button'; b.className='nm-b ci-bt'; b.textContent='📥 Importar'; b.title='Colar o relatório do Financeiro e lançar vários meses de uma vez'; b.onclick=ciAbrir; var nv=acs.querySelector('.pri'); acs.insertBefore(b,nv||null); } }catch(e){}
+    return r;
+  };
+  var _fh2=csFormHtml; csFormHtml=function(){ return _fh2.apply(this,arguments).replace('<label>Competência<input','<label>Competência <small style="font-weight:400;opacity:.7">(01 a 30 do mês)</small><input').replace('<label>Empresa<select id="csFEmp">','<label>Centro de custo (empresa)<select id="csFEmp">'); };
+})();
+try{ var nv150=NOVIDADES.find(function(n){ return n.v==='v150'; }); if(nv150&&!nv150.__ci){ nv150.__ci=true; (nv150.itens||[]).push(['📥','Importar custos em lote','Custos adicionais → 📥 Importar: cole o relatório do Financeiro (nome do custo e os meses com valor) e lança tudo de uma vez, sem repetir o que já existe. Também lê o PDF do Financeiro e as faturas do seguro (várias de uma vez, pela competência); na prévia dá para corrigir o nome do custo, o centro de custo e os valores antes de lançar.']); } }catch(e){}
+
+/* ---------- 🧾 TELA DOS CUSTOS MAIS APROVEITADA ----------
+   • Em cima: total do mês e quanto foi em cada tipo (barra e %), no lugar de "a enviar / enviado".
+   • Lista agrupada por tipo: centro de custo, detalhe, pagamento e valor; colunas vazias somem.
+   • Sem a situação (lançou = pago), sem a observação "importado…" ocupando linha. */
+function csLista2(){
+  var l=csFiltrados(), e=esc, R=moedaBR, ed=csPodeEd(), del=podeAcao('custos','excluir');
+  var tot=csSoma(l), T={}, ordem=[];
+  l.forEach(function(r){ var t=csTipoBase(r); if(!T[t]){ T[t]=[]; ordem.push(t); } T[t].push(r); });
+  ordem.sort(function(a,b){ return csSoma(T[b])-csSoma(T[a]); });
+  var lan=l.filter(function(r){ return csSit(r)==='lan'; });
+  var h='<div class="c2-res"><div class="c2-tot"><small>Total '+(CS.todos?'geral':'de '+e(nomeMes(CS.mes).toLowerCase()))+(CS.emp?' · '+e(CS.emp):'')+'</small><b>'+R(tot)+'</b><em>'+l.length+' lançamento(s)</em>'+
+    (lan.length&&ed?'<button type="button" class="nm-b c2-tudo" onclick="cs2TudoEnviado()" title="Lançou = pago: marca estes como enviados ao Financeiro">✓ '+lan.length+' a enviar → marcar como enviados</button>':'')+'</div>'+
+    '<div class="c2-tps">'+ordem.map(function(t){ var s=csSoma(T[t]), p=tot?s/tot*100:0;
+      return '<button type="button" class="c2-tp'+(CS.tipo===t?' on':'')+'" onclick="CS.tipo=CS.tipo===\''+e(t).replace(/'/g,"\\'")+'\'?\'\':\''+e(t).replace(/'/g,"\\'")+'\';csDesenhar()" title="Filtrar só este tipo"><span><i style="background:'+(CS_COR[t]||csCorTipo(t))+'"></i>'+e(t)+'</span><b>'+R(s)+'</b><u><s style="width:'+Math.max(2,p).toFixed(1)+'%;background:'+(CS_COR[t]||csCorTipo(t))+'"></s></u><small>'+(Math.round(p*10)/10).toLocaleString('pt-BR')+'%</small></button>'; }).join('')+'</div></div>';
+  if(!l.length) return h;
+  var tem=function(f){ return l.some(f); };
+  var cDet=tem(function(r){ return r.colaborador||csDetalhe(r); }), cPer=tem(function(r){ return r.periodo_inicio; }), cPag=tem(function(r){ return r.vencimento; }), cComp=CS.todos;
+  var nc=2+(cDet?1:0)+(cPer?1:0)+(cPag?1:0)+(cComp?1:0);
+  h+='<div class="cp-tw"><table class="cp-t c2-t"><thead><tr><th>Tipo</th><th>Centro de custo</th>'+(cDet?'<th>Quem / detalhe</th>':'')+(cComp?'<th>Competência</th>':'')+(cPer?'<th>Período</th>':'')+(cPag?'<th>Pagamento</th>':'')+'<th class="n">Valor</th><th></th></tr></thead>';
+  ordem.forEach(function(t){ var G=T[t].slice().sort(function(a,b){ return (''+(a.empresa||'')).localeCompare(''+(b.empresa||''))||(csMes(a)||'').localeCompare(csMes(b)||''); }), cor=CS_COR[t]||csCorTipo(t);
+    h+='<tbody class="c2-g">';
+    G.forEach(function(r,i){ var det=csDetalhe(r), per=r.periodo_inicio?ddmm(r.periodo_inicio)+(r.periodo_fim&&r.periodo_fim!==r.periodo_inicio?' a '+ddmm(r.periodo_fim):''):'', trav=v9Sim(r.bloqueado);
+      h+='<tr class="cp-r c2-r'+(i===0?' c2-pri':'')+'" title="'+e(r.obs||'')+'"><td>'+(i===0?'<span class="cp-tpn"><i style="background:'+cor+'"></i><b>'+e(t)+'</b></span>':'')+'</td>'+
+        '<td>'+(r.empresa?e(r.empresa):'<span class="cp-mut">—</span>')+'</td>'+
+        (cDet?'<td>'+e(r.colaborador||det||'')+(r.colaborador&&det?' <small>· '+e(det)+'</small>':'')+'</td>':'')+
+        (cComp?'<td>'+e(csMes(r)?nomeMes(csMes(r)).toLowerCase():'')+'</td>':'')+
+        (cPer?'<td>'+per+'</td>':'')+(cPag?'<td>'+(r.vencimento?ddmm(r.vencimento)+'/'+(''+r.vencimento).slice(2,4):'')+'</td>':'')+
+        '<td class="n"><b>'+R(v9Num(r.valor))+'</b></td><td><div class="cp-ac">'+(trav?'<span title="Concluído e travado">🔒</span>':(ed?'<button type="button" class="cs-ic" title="Editar" onclick="csEditar(\''+r.id+'\')">✎</button>':'')+(ed&&del?'<button type="button" class="cs-ic del" title="Excluir" onclick="csExcluir(\''+r.id+'\')">🗑</button>':''))+'</div></td></tr>'; });
+    if(G.length>1) h+='<tr class="c2-sub"><td colspan="'+nc+'">'+e(t)+' · '+G.length+' lançamentos</td><td class="n">'+R(csSoma(G))+'</td><td></td></tr>';
+    h+='</tbody>'; });
+  h+='<tfoot><tr><td colspan="'+nc+'">Total'+(CS.emp||CS.tipo||CS.busca?' filtrado':'')+'</td><td class="n">'+R(tot)+'</td><td></td></tr></tfoot></table></div>';
+  return h;
+}
+function cs2TudoEnviado(){
+  var l=csFiltrados().filter(function(r){ return csSit(r)==='lan'; }); if(!l.length) return;
+  var hj=csHojeBR(), rows=l.map(function(r){ return Object.assign({},r,{pasta:'SIM',financeiro:r.vencimento?fmtData(r.vencimento):hj}); });
+  v9Gravar(rows).then(function(){ rows.forEach(function(o){ var i=CS.dados.findIndex(function(x){ return x.id===o.id; }); if(i>=0) CS.dados[i]=o; }); aviso('✓ '+rows.length+' marcado(s) como enviados.'); csDesenhar(); },function(){ aviso('Não consegui marcar agora.',true); });
+}
+(function(){
+  var st=document.createElement('style');
+  st.textContent='.c2-res{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:12px;margin:0 0 14px}@media(max-width:900px){.c2-res{grid-template-columns:1fr}}'+
+    '.c2-tot{border:2px solid #e10600;border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:4px;background:rgba(225,6,0,.06)}.c2-tot small{color:var(--mut2);font-size:12px;text-transform:uppercase;letter-spacing:.04em}.c2-tot b{font-size:26px}.c2-tot em{font-style:normal;color:var(--mut2);font-size:12.5px}.c2-tot .c2-tudo{margin-top:6px;font-size:12px;align-self:flex-start}'+
+    '.c2-tps{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px;align-content:start}.c2-tp{all:unset;cursor:pointer;display:grid;grid-template-columns:1fr auto;gap:3px 8px;padding:9px 12px;border-radius:12px;border:1px solid var(--line2);background:rgba(255,255,255,.02)}.c2-tp:hover,.c2-tp.on{border-color:#e10600}.c2-tp.on{background:rgba(225,6,0,.08)}'+
+    '.c2-tp span{font-size:12px;font-weight:700;display:flex;gap:6px;align-items:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.c2-tp span i{width:8px;height:8px;border-radius:50%;flex:none}.c2-tp b{font-size:13.5px;text-align:right}.c2-tp u{grid-column:1;height:5px;border-radius:3px;background:rgba(255,255,255,.07);overflow:hidden;align-self:center;text-decoration:none}.c2-tp u s{display:block;height:100%;text-decoration:none}.c2-tp small{color:var(--mut2);font-size:11px;text-align:right}'+
+    '.c2-t{min-width:760px;table-layout:auto}.c2-t td{padding:9px 12px;border-top:1px solid var(--line)}.c2-t tr.c2-pri td{border-top:1px solid var(--line2)}.c2-t .cp-tpn{display:flex;gap:7px;align-items:center}.c2-t .cp-tpn i{width:9px;height:9px;border-radius:50%}'+
+    '.c2-t tr.c2-sub td{font-size:12px;color:var(--mut2);font-weight:700;padding:6px 12px;background:rgba(255,255,255,.025)}.c2-t .cp-ac{display:flex;gap:4px;justify-content:flex-end}.cs-nota{display:none}';
+  document.head.appendChild(st);
+  var _cd3=csDesenhar; csDesenhar=function(){
+    CS.sit='';
+    var r=_cd3.apply(this,arguments);
+    try{ var a=el('cpApp'); if(!a||CP.aba==='sst'||CS.form&&false) return r;
+      var tot=a.querySelector('.cp-tot'), tw=a.querySelector('.cp-tw'), vz=a.querySelector('.dm-vazio'), filt=a.querySelector('.cs-filt');
+      var box=document.createElement('div'); box.className='c2-box'; box.innerHTML=csLista2();
+      var ref=tot||tw||vz; if(!ref) return r;
+      ref.parentNode.insertBefore(box,ref);
+      [tot,tw,filt].forEach(function(x){ if(x) x.remove(); });
+      if(vz&&csFiltrados().length) vz.remove();
+    }catch(e){ console.warn('custos tela',e); }
+    return r;
+  };
+})();
+
+/* ---------- ⚠️ ALERTA DE PAGAMENTO DUPLICADO ----------
+   Mesmo tipo + mesma competência + mesmo valor (+ mesma empresa e mesma pessoa, quando as duas têm) = provável duplicado.
+   Vale ao salvar um custo, no Importar e na lista (selo ⚠️ e aviso no topo). */
+function cs2Igual(a,b){
+  if(a.id&&a.id===b.id) return false;
+  if(csMes(a)!==csMes(b)) return false;
+  var tb=function(r){ return chaveNome(String(csTipo(r)).split(/\s+[-–·]\s+/)[0]); }; if(tb(a)!==tb(b)) return false;  /* "SEGURO DE VIDA - ICATU" e "SEGURO DE VIDA" são o mesmo tipo */
+  if(Math.abs((v9Num(a.valor)||0)-(v9Num(b.valor)||0))>0.009) return false;
+  var ea=chaveNome(a.empresa||''), eb=chaveNome(b.empresa||''); if(ea&&eb&&ea!==eb) return false;
+  var ca=chaveNome(a.colaborador||''), cb=chaveNome(b.colaborador||''); if(ca&&cb&&ca!==cb) return false;
+  return true;
+}
+function cs2Duplos(lista){ var L=lista||CS.dados||[], ids={}; L.forEach(function(a,i){ for(var j=i+1;j<L.length;j++){ if(cs2Igual(a,L[j])){ ids[a.id]=1; ids[L[j].id]=1; } } }); return ids; }
+(function(){
+  /* ao salvar (formulário): usa a regra nova */
+  v9Dupl=function(rows){ var out=[]; rows.forEach(function(o){ (CS.dados||[]).forEach(function(r){ if(!sxEhSST(o)&&cs2Igual(o,r)&&out.indexOf(r)<0) out.push(r); }); }); return out; };
+  /* importar: compara pelo tipo (sem o detalhe) e pela empresa */
+  ciDupl=function(){ CI.linhas.forEach(function(x){ var o={descricao:x.tipo,competencia:x.comp,valor:x.v,empresa:x.emp};
+    var d=(CS.dados||[]).some(function(r){ return cs2Igual(o,r); })||CI.linhas.some(function(y){ return y!==x&&y.ok&&CI.linhas.indexOf(y)<CI.linhas.indexOf(x)&&cs2Igual(o,{descricao:y.tipo,competencia:y.comp,valor:y.v,empresa:y.emp}); });
+    if(d!==x.dup){ x.dup=d; x.ok=!d; } }); };
+  var _cp=ciPrevia; ciPrevia=function(){ ciLer(); if(CI.ant){ CI.linhas.forEach(function(x){ x.m--; if(x.m<1){ x.m=12; x.a--; } x.comp=x.a+'-'+String(x.m).padStart(2,'0'); }); } var g=el('ciEmp'); CI.linhas.forEach(function(x){ if(!x.emp) x.emp=((CI.empTit||{})[x.tipo])||ciEmpAuto(x.tipo)||(g&&g.value)||''; }); ciDupl(); ciRender(); };
+  var _ce=ciEmpGrupo; ciEmpGrupo=function(){ var r=_ce.apply(this,arguments); ciDupl(); ciRender(); return r; };
+  /* lista: selo e aviso */
+  var _cl=csLista2; csLista2=function(){
+    var h=_cl.apply(this,arguments), D=cs2Duplos(), vis=csFiltrados(), aqui=vis.filter(function(r){ return D[r.id]; }).length, total=Object.keys(D).length;
+    vis.forEach(function(r){ if(!D[r.id]) return; h=h.replace('onclick="csEditar(\''+r.id+'\')">✎</button>','onclick="csEditar(\''+r.id+'\')">✎</button><span class="c2-dup" title="Parece duplicado: mesmo tipo, mês, valor e empresa de outro lançamento">⚠️ duplicado?</span>'); });
+    if(total) h='<div class="c2-alerta"><span>⚠️ <b>'+total+' lançamento(s) parecem duplicados</b> (mesmo tipo, mês, valor e empresa)'+(aqui?': '+aqui+' nesta tela, marcados com ⚠️.':' em outros meses.')+'</span>'+(aqui===total?'':'<button type="button" class="nm-b" onclick="CS.todos=true;CS.tipo=\'\';CS.emp=\'\';CS.busca=\'\';CS.soDup=true;csDesenhar()">Ver todos</button>')+'</div>'+h;
+    return h;
+  };
+  var _cf=csFiltrados; csFiltrados=function(){ var tp=CS.tipo; if(tp){ CS.tipo=''; } var l=_cf.apply(this,arguments); CS.tipo=tp; if(tp) l=l.filter(function(r){ return csTipoBase(r)===tp||csTipo(r)===tp; }); if(CS.soDup){ var D=cs2Duplos(); l=l.filter(function(r){ return D[r.id]; }); if(!l.length) CS.soDup=false; } return l; };
+  var _cm=cpMes; cpMes=function(){ CS.soDup=false; return _cm.apply(this,arguments); };
+  var st=document.createElement('style');
+  st.textContent='.c2-alerta{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:11px 14px;border-radius:12px;border:1px solid rgba(255,176,32,.55);background:rgba(255,176,32,.1);font-size:13.5px}'+
+    '.c2-dup{font-size:11px;font-weight:800;color:#ffc35a;background:rgba(255,176,32,.15);border:1px solid rgba(255,176,32,.5);padding:2px 7px;border-radius:999px;white-space:nowrap;align-self:center}';
+  document.head.appendChild(st);
+})();
+try{ var nv150b=NOVIDADES.find(function(n){ return n.v==='v150'; }); if(nv150b&&!nv150b.__dup){ nv150b.__dup=true; (nv150b.itens||[]).push(['⚠️','Alerta de pagamento duplicado','Mesmo tipo, mês, valor e empresa: a Central avisa ao salvar, no Importar e marca ⚠️ na lista. O botão 🧹 Resolver duplicados já marca o que sobra para apagar.']); } }catch(e){}
+
+/* ---------- 🗑 EXCLUIR TODOS DE UM TIPO (ex.: refazer o seguro de vida) ---------- */
+function cs2ExcluirTipo(){
+  var l=csFiltrados(); if(!CS.tipo||!l.length) return;
+  dialogo('Excluir '+l.length+' lançamento(s) de '+CS.tipo+(CS.todos?' (todos os meses)':' de '+nomeMes(CS.mes).toLowerCase())+'?\n\nTotal: '+moedaBR(csSoma(l))+'\n\nIsso não pode ser desfeito.',{sim:function(){
+    var ids=l.map(function(r){ return r.id; });
+    sb.from('dp_custos').delete().in('id',ids).then(function(r){ if(r&&r.error) throw r.error;
+      CS.dados=CS.dados.filter(function(x){ return ids.indexOf(x.id)<0; }); try{ v9PainelAtualizar(); }catch(e){}
+      try{ sb.from('dp_logs').insert({id:cxUUID(),tabela:'custos',registro_id:'lote',colaborador:'',campo:'exclusão em lote · '+CS.tipo,valor_antigo:ids.length+' lançamentos · '+moedaBR(csSoma(l)),valor_novo:'',usuario:(EU&&EU.nome)||'',quando:new Date().toISOString()}).then(function(){},function(){}); }catch(e){}
+      aviso('🗑 '+ids.length+' lançamento(s) excluído(s).'); CS.tipo=''; csDesenhar(); }).catch(function(e){ aviso('Não consegui excluir: '+((e&&e.message)||'verifique a internet').slice(0,80),true); });
+  }}); }
+(function(){
+  var _cl2=csLista2; csLista2=function(){ var h=_cl2.apply(this,arguments), l=csFiltrados();
+    if(CS.tipo&&l.length&&podeAcao('custos','excluir')) h='<div class="c2-alerta" style="border-color:rgba(255,90,95,.5);background:rgba(255,90,95,.08)"><span>Mostrando só <b>'+esc(CS.tipo)+'</b> '+(CS.todos?'em todos os meses':'neste mês')+': '+l.length+' lançamento(s) · '+moedaBR(csSoma(l))+'</span><span style="display:flex;gap:6px;flex-wrap:wrap">'+(CS.todos?'':'<button type="button" class="nm-b" onclick="CS.todos=true;csDesenhar()">Ver todos os meses</button>')+'<button type="button" class="nm-b" onclick="cs2ExcluirTipo()">🗑 Excluir estes '+l.length+'</button><button type="button" class="nm-b" onclick="CS.tipo=\'\';csDesenhar()">Mostrar tudo</button></span></div>'+h;
+    return h; };
+})();
+
+/* ---------- 🧹 RESOLVER DUPLICADOS DENTRO DO SISTEMA ----------
+   Junta os lançamentos repetidos em grupos e já marca qual apagar:
+   o de tipo "com sobrenome" (ex.: SEGURO DE VIDA - ICATU) quando o outro é o tipo padrão; senão, o mais antigo fica e os outros saem.
+   A gestora confere e confirma. */
+function cs2GruposDup(){
+  var L=(CS.dados||[]).filter(function(r){ return !sxEhSST(r); }), pai={}, ach=function(x){ while(pai[x]&&pai[x]!==x) x=pai[x]; return x; };
+  L.forEach(function(r){ pai[r.id]=r.id; });
+  for(var i=0;i<L.length;i++) for(var j=i+1;j<L.length;j++) if(cs2Igual(L[i],L[j])) pai[ach(L[j].id)]=ach(L[i].id);
+  var G={}; L.forEach(function(r){ var k=ach(r.id); (G[k]=G[k]||[]).push(r); });
+  return Object.keys(G).map(function(k){ return G[k]; }).filter(function(g){ return g.length>1; })
+    .sort(function(a,b){ return (csMes(a[0])||'').localeCompare(csMes(b[0])||''); });
+}
+function cs2Sugestao(g){
+  var sob=function(r){ return /\s[-–·]\s/.test(String(csTipo(r))); }, pad=g.filter(function(r){ return !sob(r); });
+  var fica=pad.length?pad[0]:g[0];
+  return g.filter(function(r){ return r!==fica; }).map(function(r){ return r.id; });
+}
+var CS2R={marc:{}};
+function cs2ResolverDup(){
+  var G=cs2GruposDup(); CS2R.marc={};
+  if(!G.length){ aviso('Nenhum lançamento duplicado. 👍'); return; }
+  G.forEach(function(g){ cs2Sugestao(g).forEach(function(id){ CS2R.marc[id]=true; }); });
+  var e=esc, h='<div class="imp-box" style="width:min(980px,100%)"><div class="lp-top"><div><h2>🧹 Resolver duplicados</h2><p>Cada bloco é o mesmo pagamento lançado mais de uma vez (mesmo tipo, mês, valor e empresa). Já deixei marcado para apagar o que sobra: confira e confirme.</p></div><button type="button" class="nm2-b ghost" onclick="el(\'cs2rOv\').classList.remove(\'on\')">Fechar</button></div>';
+  G.forEach(function(g,gi){
+    h+='<div style="border:1px solid var(--line2);border-radius:12px;margin:10px 0;overflow:hidden"><div style="padding:8px 12px;background:rgba(255,176,32,.1);font-size:12.5px;font-weight:700">'+e(nomeMes(csMes(g[0])||'')||'sem mês')+' · '+moedaBR(v9Num(g[0].valor))+' · '+g.length+' lançamentos iguais</div>';
+    g.forEach(function(r){
+      h+='<label style="display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;padding:8px 12px;border-top:1px solid var(--line);cursor:pointer"><input type="checkbox" '+(CS2R.marc[r.id]?'checked':'')+' onchange="CS2R.marc[\''+r.id+'\']=this.checked;var t=this.parentNode.lastChild;t.textContent=this.checked?\'apagar\':\'fica\';t.style.color=this.checked?\'#ff9a9d\':\'#7ff0ae\';cs2RConta()" style="width:17px;height:17px;accent-color:#e10600">'+
+        '<span><b>'+e(r.descricao||'')+'</b><small style="display:block;color:var(--mut);font-size:12px">'+e(r.empresa||'sem centro de custo')+(r.colaborador?' · '+e(r.colaborador):'')+(r.vencimento?' · pago '+ddmm(r.vencimento):'')+(r.obs?' · '+e(String(r.obs).slice(0,70)):'')+'</small></span>'+
+        '<span style="font-size:12px;font-weight:800;color:'+(CS2R.marc[r.id]?'#ff9a9d':'#7ff0ae')+'">'+(CS2R.marc[r.id]?'apagar':'fica')+'</span></label>'; });
+    h+='</div>'; });
+  h+='<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button type="button" class="nm2-b pri" id="cs2rBt" onclick="cs2RApagar()"></button></div></div>';
+  modal2('cs2rOv',h); cs2RConta();
+}
+function cs2RConta(){ var ids=Object.keys(CS2R.marc).filter(function(k){ return CS2R.marc[k]; }), b=el('cs2rBt'); if(b){ var t=ids.reduce(function(a,id){ var r=csAcha(id); return a+(r?v9Num(r.valor)||0:0); },0); b.textContent='🗑 Apagar '+ids.length+' lançamento(s) · '+moedaBR(t); b.disabled=!ids.length; } }
+function cs2RApagar(){
+  var ids=Object.keys(CS2R.marc).filter(function(k){ return CS2R.marc[k]; }); if(!ids.length) return;
+  var b=el('cs2rBt'); if(b){ b.disabled=true; b.textContent='Apagando…'; }
+  var tot=ids.reduce(function(a,id){ var r=csAcha(id); return a+(r?v9Num(r.valor)||0:0); },0);
+  sb.from('dp_custos').delete().in('id',ids).then(function(r){ if(r&&r.error) throw r.error;
+    CS.dados=CS.dados.filter(function(x){ return ids.indexOf(x.id)<0; }); try{ v9PainelAtualizar(); }catch(e){}
+    try{ sb.from('dp_logs').insert({id:cxUUID(),tabela:'custos',registro_id:'lote',colaborador:'',campo:'duplicados apagados',valor_antigo:ids.length+' lançamentos · '+moedaBR(tot),valor_novo:'',usuario:(EU&&EU.nome)||'',quando:new Date().toISOString()}).then(function(){},function(){}); }catch(e){}
+    el('cs2rOv').classList.remove('on'); CS.soDup=false; aviso('🧹 '+ids.length+' duplicado(s) apagado(s).'); csDesenhar();
+  }).catch(function(e){ cs2RConta(); aviso('Não consegui apagar: '+((e&&e.message)||'verifique a internet').slice(0,80),true); });
+}
+(function(){
+  var _cl3=csLista2; csLista2=function(){ var h=_cl3.apply(this,arguments);
+    if(podeAcao('custos','excluir')) h=h.replace(/(<div class="c2-alerta"><span>⚠️ <b>\d+ lançamento\(s\) parecem duplicados<\/b>[\s\S]*?<\/span>)/,'$1<button type="button" class="nm-b pri" onclick="cs2ResolverDup()">🧹 Resolver duplicados</button>');
+    return h; };
+})();
+
+/* ---------- ➕ MELHORIAS DOS CUSTOS ----------
+   • Quadrinho de cada tipo mostra a variação contra o mês anterior (▲ ▼).
+   • "Falta lançar": tipo que se repete todo mês (3+ meses no ano) e não tem lançamento no mês aberto.
+   • 🔁 Repetir mês anterior: abre o Importar já com os custos fixos do mês passado, para conferir os valores e lançar.
+   • Resumo do ano em Excel. */
+function cs2MesAnt(m){ return nmSomaMes(m,-1); }
+function cs2Fixos(mes){
+  var ano=mes.slice(0,4), por={};
+  (CS.dados||[]).forEach(function(r){ var m=csMes(r); if(!m||m.slice(0,4)!==ano||sxEhSST(r)) return; var t=csTipoBase(r); if(/^TESTE PR/.test(t)) return; (por[t]=por[t]||{})[m]=1; });
+  return Object.keys(por).filter(function(t){ return Object.keys(por[t]).length>=3; }).map(function(t){ return {t:t,meses:por[t]}; });
+}
+function cs2Faltando(mes){ return cs2Fixos(mes).filter(function(x){ return !x.meses[mes]&&Object.keys(x.meses).some(function(m){ return m<mes; }); }).map(function(x){ return x.t; }); }
+function cs2Repetir(){
+  var m=CS.mes, ant=cs2MesAnt(m), L=(CS.dados||[]).filter(function(r){ return csMes(r)===ant&&!sxEhSST(r)&&!/^TESTE PR/.test(csTipoBase(r)); });
+  var ja={}; (CS.dados||[]).forEach(function(r){ if(csMes(r)===m) ja[csTipoBase(r)]=1; });
+  var fixos=cs2Fixos(m).map(function(x){ return x.t; }); L=L.filter(function(r){ return fixos.indexOf(csTipoBase(r))>=0&&!ja[csTipoBase(r)]; });
+  if(!L.length){ aviso('Os custos fixos de '+nomeMes(m).toLowerCase()+' já estão lançados. 👍'); return; }
+  if(!L.length){ aviso('Nenhum custo fixo em '+nomeMes(ant).toLowerCase()+' para repetir.',true); return; }
+  ciAbrir();
+  CI.ano=+m.slice(0,4); CI.txt=''; var ta=el('ciTxt'); if(ta) ta.value='';
+  CI.linhas=L.map(function(r){ return {tipo:String(r.descricao||csTipo(r)).toUpperCase(),a:+m.slice(0,4),m:+m.slice(5,7),comp:m,v:v9Num(r.valor)||0,det:'',emp:r.empresa||'',ok:true,dup:false}; });
+  CI.erros=[]; ciDupl(); ciRender();
+  aviso('🔁 Custos fixos de '+nomeMes(ant).toLowerCase()+' copiados para '+nomeMes(m).toLowerCase()+': confira os valores antes de lançar.');
+}
+function caExcel(){
+  var D=caDados(), cab=['Tipo de custo'].concat(CA_MESES).concat(['Total do ano']);
+  var lin=D.tipos.map(function(x){ return [x.t].concat(x.m.map(function(v){ return Math.round(v*100)/100; })).concat([Math.round(x.s*100)/100]); });
+  lin.push(['TOTAL'].concat(D.T.map(function(v){ return Math.round(v*100)/100; })).concat([Math.round(D.tot*100)/100]));
+  v9Excel('Custos adicionais '+CA.ano+(CA.emp?' - '+CA.emp:''),cab,lin);
+}
+(function(){
+  var st=document.createElement('style');
+  st.textContent='.c2-tp em{grid-column:1/-1;font-style:normal;font-size:11px;font-weight:700}.c2-tp em.up{color:#ff9a9d}.c2-tp em.dn{color:#7ff0ae}.c2-tp em.eq{color:var(--mut2)}'+
+    '.c2-falta{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:10px 14px;border-radius:12px;border:1px dashed rgba(77,141,255,.6);background:rgba(77,141,255,.08);font-size:13.5px}';
+  document.head.appendChild(st);
+  var _cl4=csLista2; csLista2=function(){
+    var h=_cl4.apply(this,arguments);
+    try{
+      if(!CS.todos&&CS.mes){
+        var ant=cs2MesAnt(CS.mes), soma=function(m,t){ return (CS.dados||[]).filter(function(r){ return csMes(r)===m&&!sxEhSST(r)&&csTipoBase(r)===t&&(!CS.emp||(r.empresa||'Sem empresa')===CS.emp); }).reduce(function(a,r){ return a+(v9Num(r.valor)||0); },0); };
+        h=h.replace(/(<button type="button" class="c2-tp[^"]*"[^>]*onclick="CS\.tipo=CS\.tipo===')([^']*)('[\s\S]*?)(<\/button>)/g,function(all,a,t,b,c){
+          var tt=t.replace(/&amp;/g,'&').replace(/\\'/g,"'"), at=soma(CS.mes,tt), an=soma(ant,tt), lab;
+          if(!an) lab='<em class="eq">novo · sem lançamento em '+CA_MESES[+ant.slice(5,7)-1].toLowerCase()+'</em>';
+          else { var d=(at-an)/an*100; lab=Math.abs(d)<0.5?'<em class="eq">= igual a '+CA_MESES[+ant.slice(5,7)-1].toLowerCase()+'</em>':'<em class="'+(d>0?'up':'dn')+'">'+(d>0?'▲ ':'▼ ')+Math.abs(Math.round(d)).toLocaleString('pt-BR')+'% vs '+CA_MESES[+ant.slice(5,7)-1].toLowerCase()+' ('+moedaBR(an)+')</em>'; }
+          return a+t+b+lab+c; });
+        var f=cs2Faltando(CS.mes);
+        if(f.length) h='<div class="c2-falta"><span>📌 <b>Falta lançar em '+esc(nomeMes(CS.mes).toLowerCase())+':</b> '+f.map(esc).join(' · ')+' <small style="color:var(--mut2)">(custos que aparecem todo mês)</small></span>'+(csPodeEd()?'<button type="button" class="nm-b" onclick="cs2Repetir()">🔁 Repetir do mês anterior</button>':'')+'</div>'+h;
+      }
+    }catch(e){ console.warn('custos +',e); }
+    return h;
+  };
+  var _ca=caAbrir; caAbrir=function(){ var r=_ca.apply(this,arguments); try{ var b=document.querySelector('#caOv .lp-top button'); if(b&&!document.querySelector('#caOv .ca-xls')){ var x=document.createElement('button'); x.type='button'; x.className='nm2-b ca-xls'; x.textContent='📊 Excel'; x.onclick=caExcel; b.parentNode.insertBefore(x,b); } }catch(e){} return r; };
+  var _cd5=csDesenhar; csDesenhar=function(){ var r=_cd5.apply(this,arguments);
+    try{ var a=el('cpApp'), acs=a&&a.querySelector('.cp-acs'); if(false&&acs&&csPodeEd()&&!CS.todos&&!acs.querySelector('.rp-bt')){ /* fica só no aviso "Falta lançar", sem botão repetido */ var b=document.createElement('button'); b.type='button'; b.className='nm-b rp-bt'; b.textContent='🔁 Repetir mês anterior'; b.title='Copia os custos fixos do mês passado para conferir e lançar'; b.onclick=cs2Repetir; var imp=acs.querySelector('.ci-bt'); acs.insertBefore(b,imp||null); } }catch(e){}
+    return r; };
+})();
+try{ var nv150c=NOVIDADES.find(function(n){ return n.v==='v150'; }); if(nv150c&&!nv150c.__mais){ nv150c.__mais=true; (nv150c.itens||[]).push(['➕','Custos: mês contra mês e o que falta','Cada tipo mostra ▲▼ contra o mês anterior; aviso do que falta lançar (custos que se repetem todo mês); 🔁 Repetir mês anterior; Resumo do ano em Excel; "Seguro de vida - Icatu" agrupa em Seguro de vida.']); } }catch(e){}
 
 /* ================= v148 · "O que mudou" de cada um =================
    A partir da v135, a Andreia e a Karina só veem as novidades que são delas.
