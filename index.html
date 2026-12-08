@@ -42705,6 +42705,45 @@ function caExcel(){
 })();
 try{ var nv150c=NOVIDADES.find(function(n){ return n.v==='v150'; }); if(nv150c&&!nv150c.__mais){ nv150c.__mais=true; (nv150c.itens||[]).push(['➕','Custos: mês contra mês e o que falta','Cada tipo mostra ▲▼ contra o mês anterior; aviso do que falta lançar (custos que se repetem todo mês); 🔁 Repetir mês anterior; Resumo do ano em Excel; "Seguro de vida - Icatu" agrupa em Seguro de vida.']); } }catch(e){}
 
+/* ---------- sem grupo do WhatsApp do Financeiro (não usa) ---------- */
+(function(){
+  var st=document.createElement('style');
+  st.textContent='.csw-gb,.csw-opc,.csw-um,.csw-tag,.csw-n,#cpApp .nm-b.wa{display:none!important}';
+  document.head.appendChild(st);
+  var _nv2=csNovo; csNovo=function(){ var r=_nv2.apply(this,arguments); try{ if(CS.form){ CS.form.cswEnvia=false; CS.form.cswComp=false; } }catch(e){} return r; };
+  var _sv2=csSalvar; csSalvar=function(){ try{ var a=el('csFWa'); if(a) a.checked=false; var b=el('csFPedeComp'); if(b) b.checked=false; }catch(e){} return _sv2.apply(this,arguments); };
+})();
+
+/* ---------- 🗑 APAGAR POR TIPO (todos os meses de uma vez) ---------- */
+var CS2T={sel:{}};
+function cs2ApagarTipos(){
+  if(!podeAcao('custos','excluir')){ aviso('Sem permissão para excluir custos.',true); return; }
+  var T={}; (CS.dados||[]).forEach(function(r){ if(sxEhSST(r)) return; var t=csTipoBase(r); (T[t]=T[t]||{n:0,v:0,m:{}}); T[t].n++; T[t].v+=v9Num(r.valor)||0; var m=csMes(r); if(m) T[t].m[m]=1; });
+  var ks=Object.keys(T).sort(); CS2T.sel={}; CS2T.T=T;
+  var e=esc, h='<div class="imp-box" style="width:min(720px,100%)"><div class="lp-top"><div><h2>🗑 Apagar por tipo</h2><p>Apaga <b>todos os lançamentos</b> dos tipos marcados, em todos os meses (por exemplo, para lançar de novo a partir das faturas). Não dá para desfazer.</p></div><button type="button" class="nm2-b ghost" onclick="el(\'cs2tOv\').classList.remove(\'on\')">Fechar</button></div>';
+  h+=ks.length?ks.map(function(t){ var x=T[t]; return '<label style="display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line2);border-radius:12px;margin:6px 0;cursor:pointer"><input type="checkbox" style="width:17px;height:17px;accent-color:#e10600" onchange="CS2T.sel[\''+e(t).replace(/'/g,"\\'")+'\']=this.checked;cs2TConta()"><span><b>'+e(t)+'</b><small style="display:block;color:var(--mut);font-size:12px">'+x.n+' lançamento(s) em '+Object.keys(x.m).length+' mês(es)</small></span><b>'+moedaBR(x.v)+'</b></label>'; }).join(''):'<p class="vazio">Nenhum custo lançado.</p>';
+  h+='<div style="display:flex;justify-content:flex-end;margin-top:12px"><button type="button" class="nm2-b pri" id="cs2tBt" disabled onclick="cs2TApagar()">Marque os tipos</button></div></div>';
+  modal2('cs2tOv',h);
+}
+function cs2TIds(){ var ts=Object.keys(CS2T.sel).filter(function(k){ return CS2T.sel[k]; }); return (CS.dados||[]).filter(function(r){ return !sxEhSST(r)&&ts.indexOf(csTipoBase(r))>=0; }); }
+function cs2TConta(){ var l=cs2TIds(), b=el('cs2tBt'); if(!b) return; b.disabled=!l.length; b.textContent=l.length?'🗑 Apagar '+l.length+' lançamento(s) · '+moedaBR(csSoma(l)):'Marque os tipos'; }
+function cs2TApagar(){
+  var l=cs2TIds(); if(!l.length) return; var ts=Object.keys(CS2T.sel).filter(function(k){ return CS2T.sel[k]; });
+  dialogo('Apagar '+l.length+' lançamento(s) de '+ts.join(', ')+'?\n\nTotal: '+moedaBR(csSoma(l))+', em todos os meses.\n\nIsso não pode ser desfeito.',{sim:function(){
+    var ids=l.map(function(r){ return r.id; }), b=el('cs2tBt'); if(b){ b.disabled=true; b.textContent='Apagando…'; }
+    sb.from('dp_custos').delete().in('id',ids).then(function(r){ if(r&&r.error) throw r.error;
+      CS.dados=CS.dados.filter(function(x){ return ids.indexOf(x.id)<0; }); try{ v9PainelAtualizar(); }catch(e){}
+      try{ sb.from('dp_logs').insert({id:cxUUID(),tabela:'custos',registro_id:'lote',colaborador:'',campo:'apagados por tipo · '+ts.join(', '),valor_antigo:ids.length+' lançamentos · '+moedaBR(csSoma(l)),valor_novo:'',usuario:(EU&&EU.nome)||'',quando:new Date().toISOString()}).then(function(){},function(){}); }catch(e){}
+      el('cs2tOv').classList.remove('on'); CS.tipo=''; aviso('🗑 '+ids.length+' lançamento(s) apagado(s).'); csDesenhar();
+    }).catch(function(e){ cs2TConta(); aviso('Não consegui apagar: '+((e&&e.message)||'verifique a internet').slice(0,80),true); });
+  }});
+}
+(function(){
+  var _cd6=csDesenhar; csDesenhar=function(){ var r=_cd6.apply(this,arguments);
+    try{ var a=el('cpApp'), acs=a&&a.querySelector('.cp-acs'); if(acs&&podeAcao('custos','excluir')&&!acs.querySelector('.at-bt')){ var b=document.createElement('button'); b.type='button'; b.className='nm-b at-bt'; b.textContent='🗑 Apagar por tipo'; b.onclick=cs2ApagarTipos; var nv=acs.querySelector('.pri'); acs.insertBefore(b,nv||null); } }catch(e){}
+    return r; };
+})();
+
 /* ================= v148 · "O que mudou" de cada um =================
    A partir da v135, a Andreia e a Karina só veem as novidades que são delas.
    As ferramentas da gestora (notas, permissões, gestão, relatórios) aparecem só para a Mirthes. */
