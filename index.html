@@ -42251,7 +42251,10 @@ var CS2_TIPOS=['UNIFORMES','PREMIAÇÃO','EXAMES','CACHÊS','SEGURO DE VIDA'];
 var CA={ano:null,emp:''};
 var CA_MESES=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 function csTipoBase(r){ return String(csTipo(r)).split(/\s+[-–·]\s+/)[0].trim(); }
-function caTipo(r){ try{ return sxEhSST(r)?'SST (segurança do trabalho)':csTipoBase(r); }catch(e){ return csTipoBase(r); } }
+var CS2_EMPRX=/\s+(?:(?:ILED\s+)?(?:BRAS[IÍ]LIA|BRASIL|S[AÃ]O\s+PAULO|SP|DF)|NEW(?:\s+ILED)?|RED(?:\s+PRODU[CÇ][OÕ]ES)?|MT|X\s?LED|ILED)\b.*$/i;
+function csFamilia(r){ var t=csTipoBase(r), f=t.replace(CS2_EMPRX,'').trim(); return f.split(/\s+/).length>=2||f.length>=6?f:t; }
+function csResto(r){ var t=csTipoBase(r), f=csFamilia(r); return t.length>f.length?t.slice(f.length).trim():''; }
+function caTipo(r){ try{ return sxEhSST(r)?'SST (segurança do trabalho)':csFamilia(r); }catch(e){ return csFamilia(r); } }
 function caDados(){
   var ano=String(CA.ano), M={}, T=Array(12).fill(0), E={}, tot=0, n=0;
   (CS.dados||[]).forEach(function(r){
@@ -42488,7 +42491,7 @@ try{ var nv150=NOVIDADES.find(function(n){ return n.v==='v150'; }); if(nv150&&!n
 function csLista2(){
   var l=csFiltrados(), e=esc, R=moedaBR, ed=csPodeEd(), del=podeAcao('custos','excluir');
   var tot=csSoma(l), T={}, ordem=[];
-  l.forEach(function(r){ var t=csTipoBase(r); if(!T[t]){ T[t]=[]; ordem.push(t); } T[t].push(r); });
+  l.forEach(function(r){ var t=csFamilia(r); if(!T[t]){ T[t]=[]; ordem.push(t); } T[t].push(r); });
   ordem.sort(function(a,b){ return csSoma(T[b])-csSoma(T[a]); });
   var lan=l.filter(function(r){ return csSit(r)==='lan'; });
   var h='<div class="c2-res"><div class="c2-tot"><small>Total '+(CS.todos?'geral':'de '+e(nomeMes(CS.mes).toLowerCase()))+(CS.emp?' · '+e(CS.emp):'')+'</small><b>'+R(tot)+'</b><em>'+l.length+' lançamento(s)</em>'+
@@ -42504,7 +42507,7 @@ function csLista2(){
     h+='<tbody class="c2-g">';
     G.forEach(function(r,i){ var det=csDetalhe(r), per=r.periodo_inicio?ddmm(r.periodo_inicio)+(r.periodo_fim&&r.periodo_fim!==r.periodo_inicio?' a '+ddmm(r.periodo_fim):''):'', trav=v9Sim(r.bloqueado);
       h+='<tr class="cp-r c2-r'+(i===0?' c2-pri':'')+'" title="'+e(r.obs||'')+'"><td>'+(i===0?'<span class="cp-tpn"><i style="background:'+cor+'"></i><b>'+e(t)+'</b></span>':'')+'</td>'+
-        '<td>'+(r.empresa?e(r.empresa):'<span class="cp-mut">—</span>')+'</td>'+
+        '<td>'+(r.empresa?e(r.empresa):(csResto(r)?e(csResto(r)):'<span class="cp-mut">—</span>'))+'</td>'+
         (cDet?'<td>'+e(r.colaborador||det||'')+(r.colaborador&&det?' <small>· '+e(det)+'</small>':'')+'</td>':'')+
         (cComp?'<td>'+e(csMes(r)?nomeMes(csMes(r)).toLowerCase():'')+'</td>':'')+
         (cPer?'<td>'+per+'</td>':'')+(cPag?'<td>'+(r.vencimento?ddmm(r.vencimento)+'/'+(''+r.vencimento).slice(2,4):'')+'</td>':'')+
@@ -42572,7 +42575,7 @@ function cs2Duplos(lista){ var L=lista||CS.dados||[], ids={}; L.forEach(function
     if(total) h='<div class="c2-alerta"><span>⚠️ <b>'+total+' lançamento(s) parecem duplicados</b> (mesmo tipo, mês, valor e empresa)'+(aqui?': '+aqui+' nesta tela, marcados com ⚠️.':' em outros meses.')+'</span>'+(aqui===total?'':'<button type="button" class="nm-b" onclick="CS.todos=true;CS.tipo=\'\';CS.emp=\'\';CS.busca=\'\';CS.soDup=true;csDesenhar()">Ver todos</button>')+'</div>'+h;
     return h;
   };
-  var _cf=csFiltrados; csFiltrados=function(){ var tp=CS.tipo; if(tp){ CS.tipo=''; } var l=_cf.apply(this,arguments); CS.tipo=tp; if(tp) l=l.filter(function(r){ return csTipoBase(r)===tp||csTipo(r)===tp; }); if(CS.soDup){ var D=cs2Duplos(); l=l.filter(function(r){ return D[r.id]; }); if(!l.length) CS.soDup=false; } return l; };
+  var _cf=csFiltrados; csFiltrados=function(){ var tp=CS.tipo; if(tp){ CS.tipo=''; } var l=_cf.apply(this,arguments); CS.tipo=tp; if(tp) l=l.filter(function(r){ return csFamilia(r)===tp||csTipoBase(r)===tp||csTipo(r)===tp; }); if(CS.soDup){ var D=cs2Duplos(); l=l.filter(function(r){ return D[r.id]; }); if(!l.length) CS.soDup=false; } return l; };
   var _cm=cpMes; cpMes=function(){ CS.soDup=false; return _cm.apply(this,arguments); };
   var st=document.createElement('style');
   st.textContent='.c2-alerta{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:11px 14px;border-radius:12px;border:1px solid rgba(255,176,32,.55);background:rgba(255,176,32,.1);font-size:13.5px}'+
@@ -42686,14 +42689,14 @@ function caExcel(){
     var h=_cl4.apply(this,arguments);
     try{
       if(!CS.todos&&CS.mes){
-        var ant=cs2MesAnt(CS.mes), soma=function(m,t){ return (CS.dados||[]).filter(function(r){ return csMes(r)===m&&!sxEhSST(r)&&csTipoBase(r)===t&&(!CS.emp||(r.empresa||'Sem empresa')===CS.emp); }).reduce(function(a,r){ return a+(v9Num(r.valor)||0); },0); };
+        var ant=cs2MesAnt(CS.mes), soma=function(m,t){ return (CS.dados||[]).filter(function(r){ return csMes(r)===m&&!sxEhSST(r)&&csFamilia(r)===t&&(!CS.emp||(r.empresa||'Sem empresa')===CS.emp); }).reduce(function(a,r){ return a+(v9Num(r.valor)||0); },0); };
         h=h.replace(/(<button type="button" class="c2-tp[^"]*"[^>]*onclick="CS\.tipo=CS\.tipo===')([^']*)('[\s\S]*?)(<\/button>)/g,function(all,a,t,b,c){
           var tt=t.replace(/&amp;/g,'&').replace(/\\'/g,"'"), at=soma(CS.mes,tt), an=soma(ant,tt), lab;
-          if(!an) lab='<em class="eq">novo · sem lançamento em '+CA_MESES[+ant.slice(5,7)-1].toLowerCase()+'</em>';
+          if(!an) lab='';
           else { var d=(at-an)/an*100; lab=Math.abs(d)<0.5?'<em class="eq">= igual a '+CA_MESES[+ant.slice(5,7)-1].toLowerCase()+'</em>':'<em class="'+(d>0?'up':'dn')+'">'+(d>0?'▲ ':'▼ ')+Math.abs(Math.round(d)).toLocaleString('pt-BR')+'% vs '+CA_MESES[+ant.slice(5,7)-1].toLowerCase()+' ('+moedaBR(an)+')</em>'; }
           return a+t+b+lab+c; });
         var f=cs2Faltando(CS.mes);
-        if(f.length) h='<div class="c2-falta"><span>📌 <b>Falta lançar em '+esc(nomeMes(CS.mes).toLowerCase())+':</b> '+f.map(esc).join(' · ')+' <small style="color:var(--mut2)">(custos que aparecem todo mês)</small></span>'+(csPodeEd()?'<button type="button" class="nm-b" onclick="cs2Repetir()">🔁 Repetir do mês anterior</button>':'')+'</div>'+h;
+        if(false&&f.length) h='<div class="c2-falta"><span>📌 <b>Falta lançar em '+esc(nomeMes(CS.mes).toLowerCase())+':</b> '+f.map(esc).join(' · ')+' <small style="color:var(--mut2)">(custos que aparecem todo mês)</small></span>'+(csPodeEd()?'<button type="button" class="nm-b" onclick="cs2Repetir()">🔁 Repetir do mês anterior</button>':'')+'</div>'+h;
       }
     }catch(e){ console.warn('custos +',e); }
     return h;
