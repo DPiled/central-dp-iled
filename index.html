@@ -43184,5 +43184,418 @@ try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v=
 ]}); }catch(e){}
 </script>
 
+<script>
+/* ===================== v153 · EPI: SOLICITAR / ENTREGAR SÓ ALGUNS ITENS =====================
+   Pedido com mais de um item (ou qtd > 1): ao marcar Solicitado/Entregue (botão ou arrastar) abre a escolha
+   dos itens. O que foi marcado vira um cartão próprio na etapa nova; o resto continua onde estava.
+   As partes ficam ligadas pelo campo "grupo" dentro de cada item (não conta como pedido repetido).
+   Ao voltar uma parte para a etapa em que está a outra parte, as duas se juntam de novo. */
+var EPI_ORD={pedido:0,solicitado:1,entregue:2,negado:2};
+/* 🚫 Não solicitado: a gestora decide não pedir (item em bom estado, desnecessário, repetido…). Fica registrado com o motivo. */
+if(typeof EPI_ST!=='undefined'&&!EPI_ST.some(function(c){ return c[0]==='negado'; })) EPI_ST.push(['negado','Não solicitado','#ff5a5a','Decidido não pedir']);
+var EPI_NEG_MOT=['Ainda em bom estado','Não é necessário para a função','Já recebeu recentemente','Pedido repetido','Outro'];
+try{ if(EPI.rec&&EPI.rec.negado===undefined) EPI.rec.negado=true; }catch(e){}
+function epiNeg(p){ var l=(p&&p.itens)||[]; return p&&(p.status==='negado'||(l.length>0&&l.every(function(i){ return i.negado; }))); }
+function epiStV(p){ return epiNeg(p)?'negado':(p.status||'pedido'); }   /* etapa "visível" do cartão */
+function epiNegMot(p){ var m={}; ((p&&p.itens)||[]).forEach(function(i){ if(i.neg_motivo) m[i.neg_motivo]=1; }); return Object.keys(m).join(' · '); }
+/* grava como "negado"; se o banco não aceitar essa etapa, guarda como finalizado com a marca 🚫 nos itens */
+function epiGravarNeg(id,itens,d){
+  var eu=epiPrimeiro(EU&&EU.nome)||epiEu(), agora=new Date().toISOString(), base={itens:itens,data_entregue:d,entregue_por:eu,atualizado_em:agora,atualizado_por:epiEu()};
+  return sb.from('dp_epi_pedidos').update(Object.assign({status:'negado'},base)).eq('id',id).select().then(function(r){
+    if(!r.error&&r.data&&r.data.length) return r;
+    return sb.from('dp_epi_pedidos').update(Object.assign({status:'entregue'},base)).eq('id',id).select();
+  });
+}
+function epiGrupo(p){ var i=(p&&p.itens||[])[0]; return (i&&i.grupo)||String(p&&p.id||''); }
+function epiPartes(p){ var g=epiGrupo(p); return (EPI.ped||[]).filter(function(x){ return String(x.id)!==String(p.id)&&epiGrupo(x)===g; }); }
+function epiQtdTotal(p){ return (p.itens||[]).reduce(function(a,i){ return a+Math.max(1,+i.qtd||1); },0); }
+function epiItemKey(i){ return String(i.produto_id||i.nome)+'|'+(i.tamanho||''); }
+function epiJuntar(a,b){ var m={}, o=[]; a.concat(b).forEach(function(i){ var k=epiItemKey(i); if(m[k]){ m[k].qtd=(+m[k].qtd||1)+(+i.qtd||1); } else { m[k]=Object.assign({},i); o.push(m[k]); } }); return o; }
+
+(function(){
+  if(typeof epiMover!=='function') return;
+  var _mv=epiMover;
+  epiMover=function(id,st,data,escolha){
+    var p=(EPI.ped||[]).find(function(x){ return String(x.id)===String(id); }); if(!p) return;
+    var M=epiMaster(), de=epiStV(p), motivo=arguments[4];
+    if(de===st) return;
+    /* 🚫 não solicitar: só a gestora, sempre com motivo */
+    if(st==='negado'){
+      if(!M){ aviso('Só a gestora decide não solicitar.',true); return; }
+      if(de==='entregue'){ aviso('Esse pedido já foi entregue.',true); return; }
+      if(!escolha) return epiEscolher(p,st,data);
+      if(escolha==='todos') return epiNegarTudo(p,data,motivo);
+      return epiDividir(p,st,data,escolha,motivo);
+    }
+    /* tirar do "não solicitado": volta para Pedido */
+    if(de==='negado'){ if(!M){ aviso('Só a gestora desfaz.',true); return; } return epiDesnegar(p); }
+    if(p.status===st) return;
+    var frente=(EPI_ORD[st]||0)>(EPI_ORD[de]||0);
+    if(!M&&!(st==='entregue'&&de==='solicitado')) return _mv(id,st,data);          /* mesma regra de permissão de antes */
+    /* indo para frente com mais de uma peça: pergunta quais */
+    if(frente&&!escolha&&epiQtdTotal(p)>1) return epiEscolher(p,st,data);
+    if(frente&&escolha&&escolha!=='todos') return epiDividir(p,st,data,escolha);
+    /* voltando: se a outra parte já está nessa etapa, junta as duas num cartão só */
+    if(!frente&&M){ var irma=epiPartes(p).filter(function(x){ return (x.status||'pedido')===st; })[0]; if(irma) return epiReunir(p,irma); }
+    return _mv(id,st,data);
+  };
+})();
+
+/* ---------- janela: quais itens ---------- */
+function epiEscolher(p,st,data){
+  var ov=el('epiPtOv'); if(!ov){ ov=document.createElement('div'); ov.id='epiPtOv'; ov.className='rec-ov epi-repov'; document.body.appendChild(ov); }
+  var neg=st==='negado', verbo=st==='entregue'?'entregou':'solicitou', ic=neg?'🚫':(st==='entregue'?'📦':'🛒');
+  var tit=neg?'O que não vai ser solicitado?':'O que você '+verbo+' hoje?', sub=neg?'marque só o que você decidiu não pedir':'desmarque o que ainda não foi '+(st==='entregue'?'entregue':'pedido');
+  ov.innerHTML='<div class="rec-box epi-ptbox" role="dialog" aria-label="Escolher itens"><div class="rec-hd"><div><b>'+ic+' '+tit+'</b><small>'+esc(p.colaborador_nome||'')+' · '+sub+'. O resto continua em '+esc(epiStInfo(p.status)[1])+'.</small></div><button type="button" class="rec-x" onclick="el(\'epiPtOv\').classList.remove(\'on\')">✕</button></div>'+
+    '<div class="rec-bd"><div class="epi-pt">'+(p.itens||[]).map(function(i,k){ var q=Math.max(1,+i.qtd||1);
+      return '<label class="epi-pti"><input type="checkbox" checked data-k="'+k+'" onchange="epiPtConta()"><span class="epi-ptn"><b>'+esc(i.nome)+'</b>'+(i.tamanho?' <em>'+esc(i.tamanho)+'</em>':'')+'</span>'+
+        (q>1?'<span class="epi-ptq"><input type="number" min="1" max="'+q+'" value="'+q+'" data-q="'+k+'" onclick="event.stopPropagation()" oninput="epiPtConta()"> de '+q+'</span>':'<span class="epi-ptq">1 un.</span>')+'</label>'; }).join('')+'</div>'+
+    (neg?'<div class="epi-negm"><label>Motivo<select class="nm-in" id="epiNegMot">'+EPI_NEG_MOT.map(function(m){ return '<option>'+esc(m)+'</option>'; }).join('')+'</select></label><label>Detalhe (opcional)<input class="nm-in" id="epiNegObs" placeholder="Ex.: bota trocada em outubro, ainda boa"></label></div>':'')+
+    '</div>'+
+    '<div class="rec-ft cxm-ft"><button type="button" class="nm2-b ghost" onclick="el(\'epiPtOv\').classList.remove(\'on\')">Cancelar</button><button type="button" class="nm2-b pri'+(neg?' epi-negb':'')+'" id="epiPtOk">'+ic+' '+(neg?'Não solicitar':'Confirmar')+'</button></div></div>';
+  ov.classList.add('on'); epiPtConta();
+  el('epiPtOk').onclick=function(){
+    var sel=[], tudo=true;
+    (p.itens||[]).forEach(function(i,k){ var cb=ov.querySelector('[data-k="'+k+'"]'), qi=ov.querySelector('[data-q="'+k+'"]'), max=Math.max(1,+i.qtd||1);
+      var q=cb&&cb.checked?(qi?Math.min(max,Math.max(0,parseInt(qi.value,10)||0)):1):0; sel.push(q); if(q<max) tudo=false; });
+    if(!sel.some(function(q){ return q>0; })){ aviso('Marque pelo menos um item.',true); return; }
+    var mot='';
+    if(neg){ mot=(el('epiNegMot')||{}).value||''; var ob=((el('epiNegObs')||{}).value||'').trim(); if(mot==='Outro'&&!ob){ aviso('Escreva o detalhe do motivo.',true); return; } mot=mot==='Outro'?ob:(ob?mot+' ('+ob+')':mot); }
+    ov.classList.remove('on'); epiMover(p.id,st,data,tudo?'todos':sel,mot);
+  };
+}
+function epiPtConta(){ var ov=el('epiPtOv'), b=el('epiPtOk'); if(!ov||!b) return; var n=0;
+  ov.querySelectorAll('[data-k]').forEach(function(cb){ var k=cb.getAttribute('data-k'), qi=ov.querySelector('[data-q="'+k+'"]'); cb.closest('.epi-pti').classList.toggle('off',!cb.checked); if(qi) qi.disabled=!cb.checked; if(cb.checked) n+=qi?(parseInt(qi.value,10)||0):1; });
+  b.textContent=b.textContent.replace(/\s*\(\d+.*\)$/,'')+(n?' ('+n+(n>1?' peças)':' peça)'):''); }
+
+/* ---------- divide o pedido: a parte escolhida vira um cartão novo na etapa nova ---------- */
+function epiDividir(p,st,data,sel,motivo){
+  var g=epiGrupo(p), vai=[], fica=[]; if(st==='negado'&&p.status==='solicitado') st=st;
+  (p.itens||[]).forEach(function(i,k){ var max=Math.max(1,+i.qtd||1), q=Math.min(max,sel[k]||0);
+    if(q>0) vai.push(Object.assign({},i,{qtd:q,grupo:g})); if(max-q>0) fica.push(Object.assign({},i,{qtd:max-q,grupo:g})); });
+  if(!fica.length) return epiMover(p.id,st,data,'todos',motivo);
+  if(st==='negado') vai=vai.map(function(i){ return Object.assign(i,{negado:true,neg_motivo:motivo||'',neg_por:epiPrimeiro(EU&&EU.nome)||epiEu()}); });
+  var eu=epiPrimeiro(EU&&EU.nome)||epiEu(), d=data||hoje(), agora=new Date().toISOString(), de=p.status||'pedido';
+  /* 1) o RESTO vira um pedido novo, criado como "Pedido" pelo login de quem está usando (regra do banco).
+        Quem fez o pedido original continua aparecendo no cartão (pedido_por_nome). */
+  var resto={}; Object.keys(p).forEach(function(k){ if(k!=='id') resto[k]=p[k]; });
+  Object.assign(resto,{itens:fica,status:'pedido',pedido_por_email:epiEu(),data_solicitado:null,solicitado_por:null,data_entregue:null,entregue_por:null,atualizado_em:agora,atualizado_por:epiEu()});
+  /* 2) o cartão ORIGINAL avança só com os itens escolhidos (mesma gravação do botão de sempre) */
+  var patch={itens:vai,status:st,atualizado_em:agora,atualizado_por:epiEu()};
+  if(st==='solicitado'){ patch.data_solicitado=d; patch.solicitado_por=eu; patch.data_entregue=null; patch.entregue_por=null; }
+  if(st==='entregue'){ patch.data_entregue=d; patch.entregue_por=eu; if(!p.data_solicitado){ patch.data_solicitado=d; patch.solicitado_por=eu; } }
+  var n=null, aviso2='';
+  sb.from('dp_epi_pedidos').insert(resto).select().then(function(r){
+    if(r.error||!r.data||!r.data.length) throw (r.error||{message:'sem permissão para criar a parte que fica'});
+    n=r.data[0];
+    return st==='negado'?epiGravarNeg(p.id,vai,d):sb.from('dp_epi_pedidos').update(patch).eq('id',p.id).select();
+  }).then(function(r2){
+    if(r2.error||!r2.data||!r2.data.length){ sb.from('dp_epi_pedidos').delete().eq('id',n.id).then(function(){},function(){}); throw (r2.error||{message:'sem permissão para mudar a etapa'}); }
+    Object.assign(p,r2.data[0]); EPI.ped.unshift(n);
+    /* 3) se o resto estava em "Solicitado", devolve ele para Solicitado com a data de antes */
+    if(de==='solicitado'){
+      return sb.from('dp_epi_pedidos').update({status:'solicitado',data_solicitado:p.data_solicitado||d,solicitado_por:p.solicitado_por||eu,atualizado_em:agora,atualizado_por:epiEu()}).eq('id',n.id).select().then(function(r3){
+        if(r3.error||!r3.data||!r3.data.length) aviso2=' ⚠ O resto ficou em Pedido: a gestora marca Solicitado de novo.'; else Object.assign(n,r3.data[0]);
+      },function(){ aviso2=' ⚠ O resto ficou em Pedido: a gestora marca Solicitado de novo.'; });
+    }
+  }).then(function(){
+    dmDesenhar(); if(EPI.aberto===p.id) epiAbrir(p.id);
+    aviso((st==='negado'?'🚫 Não solicitado':st==='entregue'?'📦 Entregue':'🛒 Solicitado')+': '+epiItensTxt(p)+'. Continua em '+epiStInfo(n.status)[1]+': '+epiItensTxt(n)+'.'+aviso2+(st==='entregue'?' Registre a ficha assinada no sistema da empresa.':''));
+  }).catch(function(e){ aviso('Não consegui separar os itens: '+((e&&e.message)||'erro')+'. Nada foi alterado.',true); });
+}
+function epiNegarTudo(p,data,motivo){
+  var eu=epiPrimeiro(EU&&EU.nome)||epiEu(), itens=(p.itens||[]).map(function(i){ return Object.assign({},i,{negado:true,neg_motivo:motivo||'',neg_por:eu}); });
+  epiGravarNeg(p.id,itens,data||hoje()).then(function(r){
+    if(r.error||!r.data||!r.data.length) throw (r.error||{message:'sem permissão'});
+    Object.assign(p,r.data[0]); dmDesenhar(); if(EPI.aberto===p.id) epiAbrir(p.id);
+    aviso('🚫 Não solicitado: '+epiItensTxt(p)+(motivo?' · '+motivo:'')+'.');
+  }).catch(function(e){ aviso('Não consegui marcar: '+((e&&e.message)||'erro'),true); });
+}
+function epiDesnegar(p){
+  var itens=(p.itens||[]).map(function(i){ var x=Object.assign({},i); delete x.negado; delete x.neg_motivo; delete x.neg_por; return x; }), agora=new Date().toISOString();
+  var irma=epiPartes(p).filter(function(x){ return epiStV(x)==='pedido'; })[0];
+  if(irma){ p.itens=itens; return epiReunir(p,irma); }
+  sb.from('dp_epi_pedidos').update({itens:itens,status:'pedido',data_solicitado:null,solicitado_por:null,data_entregue:null,entregue_por:null,atualizado_em:agora,atualizado_por:epiEu()}).eq('id',p.id).select().then(function(r){
+    if(r.error||!r.data||!r.data.length) throw (r.error||{message:'sem permissão'});
+    Object.assign(p,r.data[0]); dmDesenhar(); if(EPI.aberto===p.id) epiAbrir(p.id); aviso('↩ Voltou para Pedido.');
+  }).catch(function(e){ aviso('Não consegui desfazer: '+((e&&e.message)||'erro'),true); });
+}
+/* ---------- volta etapa: junta com a outra parte que já está lá ---------- */
+function epiReunir(p,irma){
+  var itens=epiJuntar(irma.itens||[],(p.itens||[]).map(function(i){ return Object.assign({},i); })), agora=new Date().toISOString();
+  sb.from('dp_epi_pedidos').update({itens:itens,atualizado_em:agora,atualizado_por:epiEu()}).eq('id',irma.id).select().then(function(r){
+    if(r.error||!r.data||!r.data.length) throw (r.error||{message:'sem permissão'});
+    Object.assign(irma,r.data[0]);
+    return sb.from('dp_epi_pedidos').delete().eq('id',p.id).then(function(r2){
+      if(r2&&r2.error) throw r2.error;
+      EPI.ped=(EPI.ped||[]).filter(function(x){ return String(x.id)!==String(p.id); });
+      if(EPI.aberto===p.id) epiFechar('epiOv'); dmDesenhar(); aviso('↩ Voltou e juntou com o resto do pedido: '+epiItensTxt(irma)+'.');
+    });
+  }).catch(function(e){ aviso('Não consegui juntar as partes: '+((e&&e.message)||'erro'),true); });
+}
+
+/* ---------- quadro e lista: cartão "não solicitado" na 4ª coluna ---------- */
+(function(){
+  var vis=function(l){ var lim=somaDias(hoje(),-30); return (l||[]).filter(function(p){ return !epiNeg(p)||(''+(p.data_entregue||p.atualizado_em||'')).slice(0,10)>=lim; }).map(function(p){ return epiNeg(p)&&p.status!=='negado'?Object.assign({},p,{status:'negado'}):p; }); };
+  var _q=epiQuadro; epiQuadro=function(l){ return _q.call(this,vis(l)).replace('<header class="epi-hd" onclick="epiRecolher(\'negado\')"','<header class="epi-hd" onclick="epiRecolher(\'negado\')" data-neg="1"'); };
+  var _l=epiLista; epiLista=function(l){ return _l.call(this,(l||[]).map(function(p){ return epiNeg(p)&&p.status!=='negado'?Object.assign({},p,{status:'negado'}):p; })); };
+  var _c=epiCartao; epiCartao=function(p){
+    var h=_c.apply(this,arguments), M=epiMaster(), id=esc(p.id), v=epiStV(p);
+    if(v==='negado'){
+      h=h.replace('class="dm95-c epi-c"','class="dm95-c epi-c epi-neg"').replace('<span class="epi-dt e">✅','<span class="epi-dt n">🚫');
+      var mt=epiNegMot(p); if(mt) h=h.replace('<div class="epi-dts">','<div class="epi-negt">🚫 '+esc(mt)+'</div><div class="epi-dts">');
+    } else if(M&&(v==='pedido'||v==='solicitado')){
+      h=h.replace(/(<button type="button" class="epi-ac [se]"[^>]*>[^<]*<\/button>)/,'<div class="epi-acw">$1<button type="button" class="epi-ac n" title="Não solicitar (com motivo)" onclick="event.stopPropagation();epiMover(\''+id+'\',\'negado\')">🚫</button></div>');
+    }
+    return h;
+  };
+  var _ab=epiAbrir; epiAbrir=function(id){
+    var r=_ab.apply(this,arguments);
+    try{ var p=(EPI.ped||[]).find(function(x){ return String(x.id)===String(id); }), ov=el('epiOv'); if(!p||!ov) return r;
+      var M=epiMaster(), v=epiStV(p), rod=ov.querySelector('.epi-rod'), pid=esc(p.id);
+      if(v==='negado'){
+        var si=epiStInfo('negado'), b=ov.querySelector('.epi-bx .epi-st'); if(b){ b.style.setProperty('--k',si[2]); b.textContent=si[1]; }
+        var li=ov.querySelector('.epi-tl li:last-child'); if(li){ li.className='neg'; var bb=li.querySelector('b'); if(bb) bb.textContent='Não solicitado'; var ic=li.querySelector('.epi-pi'); if(ic) ic.textContent='🚫'; }
+        var sol=ov.querySelectorAll('.epi-tl li')[1]; if(sol&&!p.data_solicitado) sol.style.display='none';
+        var nt=ov.querySelector('.epi-nota'); if(nt) nt.remove();
+        if(rod){ rod.querySelectorAll('[onclick^="epiMover("]').forEach(function(x){ x.remove(); });
+          rod.insertAdjacentHTML('beforebegin','<div class="epi-negw">🚫 <b>Não solicitado</b>'+(epiNegMot(p)?' · '+esc(epiNegMot(p)):'')+'</div>');
+          if(M) rod.insertAdjacentHTML('beforeend','<button type="button" class="nm-b" onclick="epiMover(\''+pid+'\',\'pedido\')">↩ Desfazer (voltar para Pedido)</button>'); }
+      } else if(M&&rod&&(v==='pedido'||v==='solicitado')){
+        var pri=rod.querySelector('.nm-b.pri'); var bt='<button type="button" class="nm-b epi-negb2" onclick="epiMover(\''+pid+'\',\'negado\')">🚫 Não solicitar</button>';
+        if(pri) pri.insertAdjacentHTML('beforebegin',bt); else rod.insertAdjacentHTML('beforeend',bt);
+      }
+    }catch(e){}
+    return r;
+  };
+})();
+/* ---------- partes do mesmo pedido não contam como "pedido repetido" ---------- */
+(function(){
+  var _r=epiRecentes;
+  epiRecentes=function(colabId,ref,exceto){
+    var l=_r.apply(this,arguments); if(!exceto) return l;
+    var p=(EPI.ped||[]).find(function(x){ return String(x.id)===String(exceto); }); if(!p) return l;
+    var g=epiGrupo(p); return l.filter(function(x){ return epiGrupo(x)!==g; });
+  };
+  /* cartão: marca 🧩 quando o pedido está dividido */
+  var _c=epiCartao;
+  epiCartao=function(p){
+    var h=_c.apply(this,arguments), pt=epiPartes(p); if(!pt.length) return h;
+    var tt='Pedido de '+epiData(p.data_pedido)+' dividido. Outra(s) parte(s): '+pt.map(function(x){ return epiStInfo(x.status)[1]+' ('+epiItensTxt(x)+')'; }).join(' · ');
+    return h.replace('<div class="epi-itens">','<div class="epi-itens"><span class="epi-pt-tag" title="'+esc(tt)+'">🧩 parte</span>');
+  };
+  /* janela do pedido: mostra onde estão as outras partes */
+  var _ab=epiAbrir;
+  epiAbrir=function(id){
+    var r=_ab.apply(this,arguments);
+    try{ var p=(EPI.ped||[]).find(function(x){ return String(x.id)===String(id); }), ov=el('epiOv'), pt=p?epiPartes(p):[];
+      if(pt.length&&ov&&!ov.querySelector('.epi-ptw')){ var tb=ov.querySelector('.epi-tb');
+        if(tb) tb.insertAdjacentHTML('afterend','<div class="epi-ptw">🧩 <b>Pedido dividido.</b> '+pt.map(function(x){ var si=epiStInfo(x.status); return '<a href="#" onclick="event.preventDefault();epiAbrir(\''+esc(x.id)+'\')"><span class="epi-st" style="--k:'+si[2]+'">'+si[1]+'</span> '+esc(epiItensTxt(x))+'</a>'; }).join(' ')+'</div>'); } }catch(e){}
+    return r;
+  };
+  var st=document.createElement('style');
+  st.textContent='.epi-ptbox{width:min(460px,100%)}.epi-pt{display:flex;flex-direction:column;gap:6px}'+
+    '.epi-pti{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.03);cursor:pointer}.epi-pti.off{opacity:.45}'+
+    '.epi-pti>input{width:17px;height:17px;accent-color:#e10600}.epi-ptn{flex:1;font-size:13px}.epi-ptn em{font-style:normal;font-weight:800;font-size:11px;padding:1px 6px;border-radius:6px;background:#e10600;color:#fff;margin-left:4px}'+
+    '.epi-ptq{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:6px}.epi-ptq input{width:54px;padding:4px 6px;border-radius:7px;border:1px solid var(--line2);background:transparent;color:inherit;font:inherit;text-align:center}'+
+    '.epi-q .epi-itens span.epi-pt-tag,.epi-pt-tag{background:rgba(157,184,255,.14)!important;color:#b9ccff;font-weight:700}'+
+    '.epi-q{grid-template-columns:repeat(4,minmax(220px,1fr))!important}@media(max-width:760px){.epi-q{grid-template-columns:repeat(4,minmax(240px,82vw))!important}}'+
+    '.epi-acw{display:flex;gap:6px;align-items:stretch}.epi-acw .epi-ac.s,.epi-acw .epi-ac.e{flex:1}.epi-ac.n{flex:0 0 auto;width:38px;padding-left:0!important;padding-right:0!important;border-color:rgba(255,90,90,.5);background:rgba(255,90,90,.08);color:#ff9a94}'+
+    '.epi-c.epi-neg .epi-itens span:not(.epi-pt-tag){text-decoration:line-through;opacity:.65}.epi-negt{margin-top:5px;font-size:10.5px;color:#ff9a94}.epi-dt.n{color:#ff9a94}'+
+    '.epi-negm{display:grid;grid-template-columns:1fr 1.4fr;gap:8px;margin-top:10px}.epi-negm label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;font-weight:700;color:var(--mut)}.nm2-b.epi-negb{background:#c0392b;border-color:#c0392b}'+
+    '.epi-negw{margin:10px 0;padding:8px 12px;border-radius:10px;border:1px solid rgba(255,90,90,.4);background:rgba(255,90,90,.08);font-size:12.5px;color:#ffb3ae}.epi-tl li.neg .epi-pi{background:rgba(255,90,90,.18)}.nm-b.epi-negb2{color:#ff9a94;border-color:rgba(255,90,90,.45)}'+
+    '.epi-ptw{margin:10px 0;padding:8px 12px;border-radius:10px;border:1px solid rgba(157,184,255,.3);background:rgba(157,184,255,.06);font-size:12.5px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.epi-ptw a{color:inherit;text-decoration:none;display:inline-flex;gap:6px;align-items:center;padding:2px 8px;border-radius:8px;background:rgba(255,255,255,.05)}.epi-ptw a:hover{background:rgba(255,255,255,.1)}';
+  document.head.appendChild(st);
+})();
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v153'; })) NOVIDADES.unshift({v:'v153',data:'10/12/2026',itens:[
+  ['🚫','EPI: Não solicitado','Nova coluna para o que a gestora decide não pedir (item em bom estado, desnecessário, repetido…), com motivo. Pode ser o pedido todo ou só alguns itens; ↩ Desfazer volta para Pedido.'],
+  ['🧩','EPI: solicitar ou entregar só parte do pedido','Pedido com mais de um item: ao marcar Solicitado ou Entregue, escolha quais itens (e quantas peças). O que foi marcado avança num cartão próprio (🧩 parte); o resto continua onde estava. Voltar etapa junta as partes de novo.']
+]}); }catch(e){}
+</script>
+
+<script>
+/* ===================== v154 · EPI: LISTA DE COMPRAS · DESCONTO DE PERDA/DANO =====================
+   1) 🛒 Lista de compras: junta o que está em "Pedido" por item e tamanho (por empresa), copia para o WhatsApp,
+      imprime no padrão ILED e marca tudo como Solicitado de uma vez.
+   3) 💸 Perda / dano → desconto: lança em Vales e descontos (tipo "DESCONTO DE EPI") com o valor do produto,
+      exigindo o termo de autorização assinado. PJ: só registra o valor para abater no pagamento. */
+var EPI_TIPO_DESC='DESCONTO DE EPI';
+function epiEnt(p){ return epiStV(p)==='entregue'; }
+function epiPerda(p){ return /Perda|Dano/i.test(p&&p.motivo||''); }
+function epiDesc(p){ var i=((p&&p.itens)||[])[0]; return i&&i.desconto?i.desconto:null; }
+function epiValorItem(i){ var pr=epiProd(i.produto_id); return (pr&&parseFloat(pr.valor))||0; }
+/* grava um carimbo em todos os itens do pedido (sem coluna nova no banco) */
+function epiCarimbar(p,campos){
+  var itens=(p.itens||[]).map(function(i){ return Object.assign({},i,campos); });
+  return sb.from('dp_epi_pedidos').update({itens:itens,atualizado_em:new Date().toISOString(),atualizado_por:epiEu()}).eq('id',p.id).select().then(function(r){
+    if(r.error||!r.data||!r.data.length) throw (r.error||{message:'sem permissão'}); Object.assign(p,r.data[0]); return p; });
+}
+
+/* ---------- 3) desconto de perda / dano ---------- */
+/* Lançamentos é um sistema à parte (janela embutida). Se estiver aberto, grava por ele; se não, grava no mês ativo salvo no banco. */
+function epiLancInfo(emp){
+  var w=(typeof pronto==='function'&&pronto('lancamentos'))?janela('lancamentos'):null;
+  if(w){ try{ var x=w.eval('(function(e){ var k=function(t){ return String(t||"").normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toUpperCase().replace(/[^A-Z0-9]/g,""); }; var ef=Object.keys(empresasFechadas||{}).some(function(n){ return k(n)===k(e)&&empresasFechadas[n].fechado; }); return {mes:mesAtivo,rot:labelMes(mesAtivo),fechado:ef||mesEstaFechado()}; })('+JSON.stringify(emp||'')+')'); return Promise.resolve(Object.assign({janela:w},x)); }catch(er){} }
+  try{ _mesCache=null; }catch(er){}
+  return lerMesLancamentos().then(function(r){ if(!r.mes) throw {message:'nenhum mês aberto em Lançamentos'};
+    var d=r.dados||{}, k=function(t){ return chaveNome(t||'').replace(/ /g,''); }, ef=d.empresasFechadas||{};
+    var fech=Object.keys(ef).some(function(n){ return k(n)===k(emp)&&ef[n]&&ef[n].fechado; });
+    var rot=r.mes; try{ rot=nomeMes(r.mes.slice(0,7)); }catch(er){}
+    return {mes:r.mes,rot:rot,fechado:fech,dados:d}; });
+}
+function epiLancGravar(info,l){
+  var tipo={tipo:EPI_TIPO_DESC,natureza:'desconto',travado:false};
+  try{ completarCatalogo('catalogo-financeiro',[tipo],'tipo','catalogoTiposFinanceiros','salvarCatalogoFinanceiro').catch(function(){}); }catch(er){}
+  if(info.janela){
+    info.janela.eval('(function(l){ try{ var c=(cadastro||[]).find(function(x){ return String(x.nome).toUpperCase().trim()===String(l.nome).toUpperCase().trim(); }); if(c) l.nome=c.nome; }catch(e){} lancamentosFinanceiros.push(l); try{ registrarLog("Vales e descontos",l.nome,"DESCONTO DE EPI",0,l.valor); }catch(e){} autoSave("anSaveInd"); try{ renderAnotacoes(); }catch(e){} })('+JSON.stringify(l)+')');
+    return Promise.resolve();
+  }
+  var d=info.dados||{}; d.lancamentosFinanceiros=d.lancamentosFinanceiros||[];
+  try{ var c=(d.cadastro||[]).find(function(x){ return chaveNome(x.nome)===chaveNome(l.nome); }); if(c) l.nome=c.nome; }catch(er){}
+  d.lancamentosFinanceiros.push(l);
+  return sb.from('kv_store').upsert({storage_key:'mes:'+info.mes,shared:false,value:JSON.stringify(d),updated_at:new Date().toISOString()},{onConflict:'storage_key,shared'}).then(function(r){ if(r&&r.error) throw r.error; });
+}
+function epiDescAbrir(id){
+  var p=(EPI.ped||[]).find(function(x){ return String(x.id)===String(id); }); if(!p) return;
+  if(!epiMaster()){ aviso('O desconto é lançado pela gestora.',true); return; }
+  var pj=(p.tipo_contrato||'').toUpperCase()==='PJ', ja=epiDesc(p);
+  var ov=el('epiDsOv'); if(!ov){ ov=document.createElement('div'); ov.id='epiDsOv'; ov.className='rec-ov epi-repov'; document.body.appendChild(ov); }
+  var linhas=(p.itens||[]).filter(function(i){ return !i.negado; }).map(function(i,k){ var v=epiValorItem(i), q=Math.max(1,+i.qtd||1);
+    return '<tr><td><b>'+esc(i.nome)+'</b>'+(i.tamanho?' <em class="epi-dst">'+esc(i.tamanho)+'</em>':'')+'</td><td class="n">'+q+'</td><td class="n"><input class="nm-in epi-dsv" data-q="'+q+'" inputmode="decimal" value="'+esc(v?nmMoeda(v):'')+'" placeholder="R$" oninput="epiDsConta()"></td><td class="n epi-dss">'+(v?moedaBR(v*q):'—')+'</td></tr>'; }).join('');
+  var fech=false;
+  ov.innerHTML='<div class="rec-box epi-dsbox" role="dialog" aria-label="Desconto de EPI"><div class="rec-hd"><div><b>💸 Desconto de EPI · '+esc(p.motivo||'')+'</b><small>'+esc(p.colaborador_nome||'')+' · '+esc(p.empresa||'')+' · '+esc(p.tipo_contrato||'')+'</small></div><button type="button" class="rec-x" onclick="el(\'epiDsOv\').classList.remove(\'on\')">✕</button></div>'+
+    '<div class="rec-bd">'+
+    (ja?'<div class="epi-negw" style="border-color:rgba(46,204,113,.4);background:rgba(46,204,113,.07);color:#bff3d3">✓ Já lançado: '+esc(moedaBR(ja.valor))+' em '+esc(ja.onde||'')+' ('+esc(epiData(ja.em))+'). Lançar de novo cria outro desconto.</div>':'')+
+    '<table class="epi-dstb"><thead><tr><th>Item</th><th class="n">Qtd</th><th class="n">Valor unitário</th><th class="n">Total</th></tr></thead><tbody>'+linhas+'</tbody><tfoot><tr><td colspan="3">Total do desconto</td><td class="n" id="epiDsTot">—</td></tr></tfoot></table>'+
+    '<p class="epi-dsh">O valor vem de <b>📦 Produtos</b>; dá para ajustar aqui (ex.: desconto parcial).</p>'+
+    (pj?'<div class="epi-negw" style="color:#ffd27a;border-color:rgba(255,176,32,.4);background:rgba(255,176,32,.07)">🧾 <b>PJ:</b> não vai para a folha. Fica registrado aqui para abater no pagamento da nota fiscal, conforme o contrato.</div>'
+      :'<div class="epi-dsdest" id="epiDsDest">Vai para <b>Vales e descontos</b> do mês aberto em Lançamentos (<span id="epiDsMes">conferindo…</span>) como <b>'+EPI_TIPO_DESC+'</b>, e segue para a contabilidade no fechamento.</div>')+
+    '<label class="epi-dsck"><input type="checkbox" id="epiDsTermo"> O colaborador assinou o <b>termo de autorização de desconto</b>'+(pj?' (ou o contrato prevê o abatimento)':'')+'.</label>'+
+    '</div><div class="rec-ft cxm-ft"><button type="button" class="nm2-b ghost" onclick="el(\'epiDsOv\').classList.remove(\'on\')">Cancelar</button><button type="button" class="nm2-b pri" id="epiDsOk"'+(fech?' disabled':'')+'>💸 '+(pj?'Registrar desconto':'Lançar desconto')+'</button></div></div>';
+  ov.classList.add('on'); epiDsConta();
+  var info=null;
+  if(!pj) epiLancInfo(p.empresa).then(function(i){ info=i; var s=el('epiDsMes'); if(s) s.innerHTML='<b>'+esc(i.rot)+'</b>';
+      if(i.fechado){ var d=el('epiDsDest'); if(d) d.insertAdjacentHTML('beforeend','<br><span style="color:#ff9a94">⚠ Esse mês já está fechado para '+esc(p.empresa||'')+'. Abra o mês seguinte em Lançamentos e tente de novo.</span>'); var b=el('epiDsOk'); if(b) b.disabled=true; } },
+    function(er){ var s=el('epiDsMes'); if(s) s.innerHTML='<span style="color:#ff9a94">'+esc((er&&er.message)||'não consegui ler')+'</span>'; var b=el('epiDsOk'); if(b) b.disabled=true; });
+  el('epiDsOk').onclick=function(){ epiDescLancar(p,pj,info); };
+}
+function epiDsConta(){ var t=0; document.querySelectorAll('#epiDsOv .epi-dsv').forEach(function(i){ var v=(nmNum(i.value)||0)*(+i.getAttribute('data-q')||1); t+=v; var c=i.closest('tr').querySelector('.epi-dss'); if(c) c.textContent=v?moedaBR(v):'—'; }); var e=el('epiDsTot'); if(e) e.textContent=moedaBR(t); return Math.round(t*100)/100; }
+function epiDescLancar(p,pj,info){
+  var tot=epiDsConta();
+  if(!(tot>0)){ aviso('Informe o valor dos itens.',true); return; }
+  if(!(el('epiDsTermo')||{}).checked){ aviso('Sem o termo de autorização assinado, o desconto não tem amparo (art. 462 da CLT). Colha a assinatura antes.',true); return; }
+  var itensTxt=(p.itens||[]).filter(function(i){ return !i.negado; }).map(function(i){ return (i.qtd>1?i.qtd+'× ':'')+i.nome+(i.tamanho?' '+i.tamanho:''); }).join(', ');
+  var obs='EPI '+(p.motivo||'').toLowerCase()+': '+itensTxt+' · pedido de '+epiData(p.data_pedido)+' · termo de autorização assinado';
+  var fim=function(onde){
+    epiCarimbar(p,{desconto:{valor:tot,em:hoje(),onde:onde,por:epiPrimeiro(EU&&EU.nome)||''}}).catch(function(){}).then(function(){
+      el('epiDsOv').classList.remove('on'); dmDesenhar(); if(EPI.aberto===p.id) epiAbrir(p.id);
+      aviso('💸 Desconto de '+moedaBR(tot)+' '+(pj?'registrado para abater no pagamento do PJ.':'lançado em '+onde+'. Confira lá antes de enviar à contabilidade.')); });
+  };
+  if(pj) return fim('registro para abater no pagamento (PJ)');
+  if(!info){ aviso('Ainda conferindo o mês de Lançamentos. Tente de novo em um instante.',true); return; }
+  if(info.fechado){ aviso('Esse mês está fechado para '+(p.empresa||'a empresa')+'.',true); return; }
+  var bt=el('epiDsOk'); if(bt){ bt.disabled=true; bt.textContent='Lançando…'; }
+  epiLancGravar(info,{data:hoje(),nome:p.colaborador_nome||'',tipo:EPI_TIPO_DESC,valor:tot,observacao:obs,revisado:false,enviado:false})
+    .then(function(){ fim('Vales e descontos · '+info.rot); })
+    .catch(function(er){ if(bt){ bt.disabled=false; bt.textContent='💸 Lançar desconto'; } aviso('Não consegui lançar em Vales e descontos: '+((er&&er.message)||'erro'),true); });
+}
+/* ---------- 1) lista de compras ---------- */
+var EPI_LC={porEmp:true};
+function epiLcPedidos(){ return (EPI.ped||[]).filter(function(p){ return epiStV(p)==='pedido'&&(!EPI.emp||p.empresa===EPI.emp); }); }
+function epiLcMontar(){
+  var g={}, ordem=[];
+  epiLcPedidos().forEach(function(p){ var emp=EPI_LC.porEmp?(p.empresa||'SEM EMPRESA'):'Todas as empresas';
+    if(!g[emp]){ g[emp]={}; ordem.push(emp); }
+    (p.itens||[]).forEach(function(i){ if(i.negado) return; var k=(i.nome||'')+'|'+(i.tamanho||''); var x=g[emp][k]||(g[emp][k]={nome:i.nome,tam:i.tamanho||'',qtd:0,quem:[],v:epiValorItem(i)}); x.qtd+=Math.max(1,+i.qtd||1); var n=epiPrimeiro(p.colaborador_nome); if(x.quem.indexOf(n)<0) x.quem.push(n); }); });
+  ordem.sort();
+  return ordem.map(function(emp){ return {emp:emp,itens:Object.keys(g[emp]).map(function(k){ return g[emp][k]; }).sort(function(a,b){ return a.nome.localeCompare(b.nome)||String(a.tam).localeCompare(String(b.tam),'pt-BR',{numeric:true}); })}; });
+}
+function epiLcAbrir(){
+  if(!epiMaster()){ aviso('A lista de compras é da gestora.',true); return; }
+  var L=epiLcMontar(), n=epiLcPedidos().length, pecas=0, val=0;
+  L.forEach(function(b){ b.itens.forEach(function(i){ pecas+=i.qtd; val+=i.qtd*(i.v||0); }); });
+  var ov=el('epiLcOv'); if(!ov){ ov=document.createElement('div'); ov.id='epiLcOv'; ov.className='rec-ov epi-repov'; document.body.appendChild(ov); }
+  ov.innerHTML='<div class="rec-box epi-lcbox" role="dialog" aria-label="Lista de compras"><div class="rec-hd"><div><b>🛒 Lista de compras · EPI e uniforme</b><small>'+n+' pedido(s) em Pedido'+(EPI.emp?' · '+esc(EPI.emp):'')+' · '+pecas+' peça(s)'+(val?' · estimado '+esc(moedaBR(val)):'')+'</small></div><button type="button" class="rec-x" onclick="el(\'epiLcOv\').classList.remove(\'on\')">✕</button></div>'+
+    '<div class="rec-bd">'+(n?'<label class="epi-dsck" style="margin:0 0 8px"><input type="checkbox"'+(EPI_LC.porEmp?' checked':'')+' onchange="EPI_LC.porEmp=this.checked;epiLcAbrir()"> Separar por empresa</label>'+
+      L.map(function(b){ return '<div class="epi-lcg"><h4>'+esc(b.emp)+'</h4><table class="epi-dstb"><thead><tr><th>Item</th><th>Tamanho</th><th class="n">Qtd</th><th>Para</th></tr></thead><tbody>'+
+        b.itens.map(function(i){ return '<tr><td><b>'+esc(i.nome)+'</b></td><td>'+esc(i.tam||'—')+'</td><td class="n"><b>'+i.qtd+'</b></td><td class="epi-lcq">'+esc(i.quem.join(', '))+'</td></tr>'; }).join('')+'</tbody></table></div>'; }).join('')
+      :'<p class="vazio">Nada esperando compra'+(EPI.emp?' em '+esc(EPI.emp):'')+'. 🎉</p>')+'</div>'+
+    '<div class="rec-ft cxm-ft">'+(n?'<button type="button" class="nm2-b" onclick="epiLcCopiar()">📋 Copiar para WhatsApp</button><button type="button" class="nm2-b" onclick="epiLcPdf()">🖨 PDF</button><button type="button" class="nm2-b pri" onclick="epiLcSolicitar()">🛒 Marcar tudo como solicitado ('+n+')</button>':'<button type="button" class="nm2-b ghost" onclick="el(\'epiLcOv\').classList.remove(\'on\')">Fechar</button>')+'</div></div>';
+  ov.classList.add('on');
+}
+function epiLcTexto(){
+  var L=epiLcMontar(), t='🛒 *Pedido de EPI e uniforme · '+fmtData(hoje())+'*\n', pecas=0;
+  L.forEach(function(b){ t+='\n*'+b.emp+'*\n'; b.itens.forEach(function(i){ pecas+=i.qtd; t+='• '+i.nome+(i.tam?' '+i.tam:'')+' — *'+i.qtd+'*\n'; }); });
+  return t+'\nTotal: '+pecas+' peça(s).';
+}
+function epiLcCopiar(){ var t=epiLcTexto();
+  var ok=function(){ aviso('📋 Lista copiada. É só colar no WhatsApp.'); };
+  if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(ok,function(){ epiLcCopiaVelha(t); ok(); }); else { epiLcCopiaVelha(t); ok(); } }
+function epiLcCopiaVelha(t){ var a=document.createElement('textarea'); a.value=t; a.style.position='fixed'; a.style.opacity='0'; document.body.appendChild(a); a.select(); try{ document.execCommand('copy'); }catch(e){} a.remove(); }
+function epiLcPdf(){
+  var L=epiLcMontar(), pecas=0; L.forEach(function(b){ b.itens.forEach(function(i){ pecas+=i.qtd; }); });
+  var h='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Lista de compras EPI · '+fmtData(hoje())+'</title><style>@page{size:A4;margin:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}body{font-family:Helvetica,Arial,sans-serif;color:#222;margin:0;font-size:12px}'+
+    '.top{background:#0d0d0f;color:#fff;display:flex;align-items:center;gap:14px;padding:16px 34px;border-bottom:4px solid #d60000}.top img{width:54px;height:42px;object-fit:contain;background:#262628;padding:3px}.top h1{font-size:18px;margin:0}.top p{margin:3px 0 0;color:#b9babe;font-size:11.5px}'+
+    '.cx{padding:18px 34px}h2{font-size:13px;margin:16px 0 6px;text-transform:uppercase;letter-spacing:.5px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #e2e3e7;padding:6px 9px;text-align:left}th{background:#0d0d0f;color:#fff;font-size:11px}.n{text-align:center;width:70px}td.q{color:#555;font-size:11px}'+
+    '.tot{margin-top:16px;border:1px solid #e2e3e7;border-left:5px solid #d60000;padding:10px 14px;font-size:13px}.rod{margin-top:22px;font-size:9px;color:#999}</style></head><body>'+
+    '<div class="top">'+(typeof NM_LOGO!=='undefined'?'<img src="'+NM_LOGO+'" alt="ILED">':'')+'<div><h1>Lista de compras · EPI e uniforme</h1><p>'+fmtData(hoje())+(EPI.emp?' · '+esc(EPI.emp):'')+' · gerada na Central DP</p></div></div><div class="cx">'+
+    L.map(function(b){ return '<h2>'+esc(b.emp)+'</h2><table><thead><tr><th>Item</th><th>Tamanho</th><th class="n">Qtd</th><th>Para</th></tr></thead><tbody>'+b.itens.map(function(i){ return '<tr><td><b>'+esc(i.nome)+'</b></td><td>'+esc(i.tam||'—')+'</td><td class="n"><b>'+i.qtd+'</b></td><td class="q">'+esc(i.quem.join(', '))+'</td></tr>'; }).join('')+'</tbody></table>'; }).join('')+
+    '<div class="tot">Total: <b>'+pecas+' peça(s)</b></div><p class="rod">Central DP · ILED</p></div><script>window.onload=function(){ setTimeout(function(){ window.print(); },300); };<\/script></body></html>';
+  var w=window.open('','_blank'); if(!w){ aviso('O navegador bloqueou a janela. Permita pop-ups.',true); return; } w.document.open(); w.document.write(h); w.document.close();
+}
+function epiLcSolicitar(){
+  var l=epiLcPedidos(); if(!l.length) return;
+  dialogo('Marcar os '+l.length+' pedido(s) da lista como 🛒 Solicitado hoje?',{sim:function(){
+    var eu=epiPrimeiro(EU&&EU.nome)||epiEu(), d=hoje(), agora=new Date().toISOString(), ok=0, erro=0;
+    Promise.all(l.map(function(p){
+      return sb.from('dp_epi_pedidos').update({status:'solicitado',data_solicitado:d,solicitado_por:eu,data_entregue:null,entregue_por:null,atualizado_em:agora,atualizado_por:epiEu()}).eq('id',p.id).select()
+        .then(function(r){ if(r.error||!r.data||!r.data.length){ erro++; return; } Object.assign(p,r.data[0]); ok++; },function(){ erro++; });
+    })).then(function(){ el('epiLcOv').classList.remove('on'); dmDesenhar(); aviso('🛒 '+ok+' pedido(s) marcados como solicitado'+(erro?' · ⚠ '+erro+' não salvaram, tente de novo':'')+'.',!!erro); });
+  }});
+}
+
+/* ---------- telas: botões, marcas e filtros ---------- */
+(function(){
+  if(typeof epiHTML!=='function') return;
+  var _h=epiHTML; epiHTML=function(){
+    var h=_h.apply(this,arguments), M=epiMaster();
+    if(M&&(EPI.ped||[]).length) h=h.replace('<button type="button" class="nm-b" title="Baixar planilha','<button type="button" class="nm-b epi-lcb" onclick="epiLcAbrir()" title="Juntar o que está em Pedido por item e tamanho">🛒 Lista de compras</button><button type="button" class="nm-b" title="Baixar planilha');
+    return h;
+  };
+  var _c=epiCartao; epiCartao=function(p){
+    var h=_c.apply(this,arguments), id=esc(p.id), M=epiMaster(), x='';
+    if(M&&epiPerda(p)&&epiStV(p)!=='negado'){ var d=epiDesc(p); x+=d?'<span class="epi-fk ok" title="'+esc(d.onde||'')+'">💸 '+esc(moedaBR(d.valor))+'</span>':'<button type="button" class="epi-fk ds" onclick="event.stopPropagation();epiDescAbrir(\''+id+'\')" title="Lançar o desconto da perda ou dano">💸 Desconto</button>'; }
+    if(x){ var i=h.lastIndexOf('</div>'); h=h.slice(0,i)+'<div class="epi-fkw">'+x+'</div>'+h.slice(i); }
+    return h;
+  };
+  var _ab=epiAbrir; epiAbrir=function(id){
+    var r=_ab.apply(this,arguments);
+    try{ var p=(EPI.ped||[]).find(function(x){ return String(x.id)===String(id); }), ov=el('epiOv'); if(!p||!ov) return r;
+      var rod=ov.querySelector('.epi-rod'), pid=esc(p.id), M=epiMaster(), x='';
+      if(M&&epiPerda(p)&&epiStV(p)!=='negado'){ var d=epiDesc(p);
+        x+=d?'<div class="epi-fpw ok">💸 <b>Desconto '+esc(moedaBR(d.valor))+'</b><span>'+esc(d.onde||'')+' · '+esc(epiData(d.em))+'</span><button type="button" class="nm-b" onclick="epiDescAbrir(\''+pid+'\')">Ver</button></div>'
+          :'<div class="epi-fpw ds">💸 <b>'+esc(p.motivo)+'</b><span>Lance o desconto do EPI (com o termo de autorização assinado).</span><button type="button" class="nm-b" onclick="epiDescAbrir(\''+pid+'\')">💸 Lançar desconto</button></div>'; }
+      if(x&&rod) rod.insertAdjacentHTML('beforebegin',x);
+    }catch(e){}
+    return r;
+  };
+  var s=document.createElement('style');
+  s.textContent='.epi-fkw{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}.epi-fk{font:inherit;font-size:11px;font-weight:700;padding:3px 8px;border-radius:7px;border:1px dashed rgba(255,176,32,.6);background:rgba(255,176,32,.08);color:#ffc35a;cursor:pointer}'+
+    '.epi-fk.ok{border-style:solid;border-color:rgba(46,204,113,.45);background:rgba(46,204,113,.1);color:#9ff0c0;cursor:default}.epi-fk.ds{border-color:rgba(255,90,90,.55);background:rgba(255,90,90,.08);color:#ff9a94}.epi-fk.sm{display:inline-block;font-size:10px;padding:1px 6px;margin-right:6px}'+
+    '.epi-fpw{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:10px 0;padding:9px 12px;border-radius:10px;border:1px solid rgba(255,176,32,.4);background:rgba(255,176,32,.07);font-size:12.5px}.epi-fpw b{color:#ffc35a}.epi-fpw span{color:var(--mut);flex:1;min-width:180px}'+
+    '.epi-fpw.ok{border-color:rgba(46,204,113,.35);background:rgba(46,204,113,.06)}.epi-fpw.ok b{color:#9ff0c0}.epi-fpw.ds{border-color:rgba(255,90,90,.4);background:rgba(255,90,90,.06)}.epi-fpw.ds b{color:#ff9a94}'+
+    '.epi-dsbox,.epi-lcbox{width:min(620px,100%)}.epi-dstb{width:100%;border-collapse:collapse;font-size:12.5px}.epi-dstb th{text-align:left;font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:#cfd0d4;background:#0d0d0f;padding:6px 8px}.epi-dstb td{padding:6px 8px;border-bottom:1px solid var(--line)}'+
+    '.epi-dstb .n{text-align:right}.epi-dstb tfoot td{font-weight:800;border-top:2px solid #d60000;background:rgba(214,0,0,.07)}.epi-dsv{width:110px;text-align:right}.epi-dst{font-style:normal;font-weight:800;font-size:10.5px;padding:1px 6px;border-radius:6px;background:#e10600;color:#fff}'+
+    '.epi-dsh{font-size:11.5px;color:var(--mut);margin:6px 0 10px}.epi-dsdest{font-size:12.5px;padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--line);margin-bottom:10px;line-height:1.45}'+
+    '.epi-dsck{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;cursor:pointer;line-height:1.4}.epi-dsck input{margin-top:2px;width:16px;height:16px;accent-color:#e10600}'+
+    '.epi-lcg{margin-bottom:12px}.epi-lcg h4{margin:0 0 5px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#ff6b62}.epi-lcq{font-size:11.5px;color:var(--mut)}.nm-b.epi-lcb{border-color:rgba(77,141,255,.55);color:#bcd3ff}';
+  document.head.appendChild(s);
+})();
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v154'&&n.gestora; })) NOVIDADES.unshift({v:'v154',gestora:true,data:'10/12/2026',itens:[
+  ['🛒','EPI: lista de compras','Junta tudo que está em Pedido por item e tamanho (separado por empresa): copia para o WhatsApp, imprime e marca tudo como Solicitado.'],
+  ['💸','EPI: perda ou dano vira desconto','Pedido com motivo Perda ou Dano ganha "💸 Desconto": lança em Vales e descontos (DESCONTO DE EPI) com o valor do produto, exigindo o termo de autorização. PJ: só registra para abater no pagamento.']
+]}); }catch(e){}
+</script>
+
 </body>
 </html>
