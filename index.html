@@ -42760,5 +42760,429 @@ var NOV_EQUIPE=['Dias fechados no calendário','Abertura das abas com imagem','M
   });
 }catch(e){ console.warn('novidades por pessoa',e); } })();
 </script>
+<script>
+/* ===================== v151 · RECIBO DE PAGAMENTO AVULSO (Internos) =====================
+   Para valores pagos fora da folha: teste prático, dias avulsos, ajuda de custo, reembolso, prêmio.
+   • Botão "🧾 Emitir recibo" na tela de Internos (só quem vê dados sensíveis / gestora).
+   • Busca a pessoa na ficha (CLT) ou no Teste prático e preenche nome, CPF, empresa, função e PIX.
+   • Valor por extenso automático, número sequencial RP-AAAA-NNNN, 1 ou 2 vias na folha.
+   • Fica registrado em kv 'recibos-avulsos' (histórico com 2ª via). Separado dos recibos de PJ. */
+var RA={lista:null,form:null,busca:''};
+var RA_TIPOS=[
+  {id:'teste',t:'Teste prático',ic:'🧪',desc:'Auxílio alimentação e transporte (VA e VT) nos dias de teste prático: {dias}.',on:['va','vt']},
+  {id:'dias',t:'Dias trabalhados',ic:'📅',desc:'Pagamento de dias trabalhados: {dias}.',on:['dias']},
+  {id:'ajuda',t:'Ajuda de custo',ic:'🚗',desc:'Ajuda de custo referente a ',on:['outro']},
+  {id:'reemb',t:'Reembolso de despesa',ic:'🧾',desc:'Reembolso de despesa com ',on:['outro']},
+  {id:'premio',t:'Prêmio / gratificação',ic:'🏆',desc:'Prêmio referente a ',on:['outro']},
+  {id:'outro',t:'Outro',ic:'✏️',desc:'',on:['outro']}
+];
+/* composição do valor: cada linha = dias × valor unitário */
+var RA_ITENS=[{k:'va',t:'Vale-alimentação (VA)',u:'dia'},{k:'vt',t:'Vale-transporte (VT)',u:'dia'},{k:'dias',t:'Dias trabalhados',u:'dia'},{k:'outro',t:'Outro valor',u:'x'}];
+function raItensVazios(){ var o={}; RA_ITENS.forEach(function(i){ o[i.k]={on:false,qtd:'',unit:'',desc:''}; }); o.dias.sal=''; o.dias.div=30; return o; }
+/* dia trabalhado = salário ÷ 30 ou 31 */
+function raDiaSal(it){ var s=nmNum(it.sal)||0, d=+it.div||30; return s?Math.round(s/d*100)/100:0; }
+function raQ(v){ return parseFloat(String(v==null?'':v).replace(',','.'))||0; }
+function raSub(it){ return Math.round(raQ(it.qtd)*(nmNum(it.unit)||0)*100)/100; }
+function raTotal(f){ var t=0; RA_ITENS.forEach(function(i){ var it=f.itens[i.k]; if(it.on) t+=raSub(it); }); return Math.round(t*100)/100; }
+/* descrição completa: o texto digitado + ", sendo 39 dias trabalhados e auxílio alimentação e transporte (VA e VT) de 22 dias" */
+function raDescCompleta(desc,its){
+  desc=(desc||'').trim().replace(/[.\s]+$/,''); its=its||[];
+  var nd=function(q){ var n=String(q).replace('.',','); return n+(raQ(q)===1?' dia':' dias'); };
+  var g=function(k){ return its.filter(function(i){ return i.k===k&&raQ(i.qtd)>0; })[0]; };
+  var d=g('dias'), va=g('va'), vt=g('vt'), ou=its.filter(function(i){ return i.k==='outro'; }), p=[];
+  if(d) p.push(nd(d.qtd).replace(/dias?$/,function(x){ return x+(raQ(d.qtd)===1?' trabalhado':' trabalhados'); }));
+  if(va&&vt&&raQ(va.qtd)===raQ(vt.qtd)) p.push('auxílio alimentação e transporte (VA e VT) de '+nd(va.qtd));
+  else { if(va) p.push('auxílio alimentação (VA) de '+nd(va.qtd)); if(vt) p.push('auxílio transporte (VT) de '+nd(vt.qtd)); }
+  ou.forEach(function(o){ if(o.t&&o.t!=='Valor'&&o.t!=='Outro valor') p.push(o.t.charAt(0).toLowerCase()+o.t.slice(1)); });
+  /* só 'outro valor' (ajuda, reembolso, prêmio): a descrição digitada já explica */
+  if(!d&&!va&&!vt) p=[];
+  /* teste prático só com VA e VT: o texto já diz isso */
+  if(!d&&!ou.length&&/\(VA e VT\)/.test(desc)&&va&&vt&&raQ(va.qtd)===raQ(vt.qtd)) p=[];
+  if(!p.length) return desc?desc+'.':'';
+  var lista=p.length===1?p[0]:p.slice(0,-1).join(', ')+' e '+p[p.length-1];
+  return (desc?desc+', sendo ':'Pagamento de ')+lista+'.';
+}
+function raItensForm(f){ var l=[]; RA_ITENS.forEach(function(i){ var it=f.itens[i.k]; if(it.on&&raQ(it.qtd)>0) l.push({k:i.k,t:i.k==='outro'?((it.desc||'').trim()||'Outro valor'):i.t,qtd:raQ(it.qtd)}); }); return l; }
+function raTipo(id){ return RA_TIPOS.filter(function(t){ return t.id===id; })[0]||RA_TIPOS[RA_TIPOS.length-1]; }
+function raPode(){ return !!(EU&&(EU.master||(typeof cxSens==='function'&&cxSens()))); }
+function raCarregar(){ return kvLer('recibos-avulsos',[]).then(function(l){ RA.lista=Array.isArray(l)?l:[]; return RA.lista; }); }
+function raProximoNum(){ var a=String(new Date().getFullYear()), mx=0; (RA.lista||[]).forEach(function(r){ var m=/^RP-(\d{4})-(\d+)$/.exec(r.num||''); if(m&&m[1]===a) mx=Math.max(mx,+m[2]); }); return 'RP-'+a+'-'+String(mx+1).padStart(4,'0'); }
+function raEmpresas(){
+  var l=((typeof CADASTRO!=='undefined'&&CADASTRO&&CADASTRO.empresas)||[]).filter(function(e){ return e.ativa!==false&&e.nome; }).map(function(e){ return {nome:e.nome,cnpj:e.cnpj||''}; });
+  if(!l.length&&typeof recEmpresas==='function') l=recEmpresas().map(function(e){ return {nome:e.nome,cnpj:e.cnpj||''}; });
+  return l.sort(function(a,b){ return a.nome.localeCompare(b.nome); });
+}
+function raEmpresaDe(nome){ var k=(typeof empresaCanon==='function'?empresaCanon(nome):nome)||''; return raEmpresas().filter(function(e){ return e.nome===nome||(typeof empresaCanon==='function'&&empresaCanon(e.nome)===k); })[0]||null; }
+function raCpfFmt(v){ var d=soDig(v).slice(0,11); return d.length===11?d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/,'$1.$2.$3-$4'):(v||''); }
+function raDiasTxt(l){ l=(l||[]).slice().sort(); if(!l.length) return ''; return l.map(function(d){ var x=d.split('-'); return x[2]+'/'+x[1]; }).join(', ')+'/'+l[l.length-1].slice(0,4); }
+
+/* ---------- pessoas para a busca: fichas CLT + candidatos do teste prático ---------- */
+function raPessoas(){
+  var out=[], hj=hoje();
+  (CX.dados||[]).forEach(function(c){ if(!c||!c.nome) return; if(typeof equipe==='function'&&equipe(c)==='externa') return;
+    var at=typeof ativoEm==='function'?ativoEm(c,hj):true;
+    out.push({k:'c'+c.id,orig:'ficha',ativo:at,nome:(''+c.nome).toUpperCase(),cpf:c.cpf||'',empresa:c.empresa||'',funcao:c.funcao||'',pix:c.pix||'',banco:c.banco||'',clt:equipe(c)==='interna'}); });
+  (TP.lista||[]).forEach(function(t){ if(!t||!t.nome) return;
+    out.push({k:'t'+t.id,orig:'teste',ativo:true,nome:(''+t.nome).toUpperCase(),cpf:t.cpf||'',empresa:t.empresa||'',funcao:t.funcao||'',pix:t.pix||'',banco:t.banco||'',datas:t.datas||[],va:t.va,vt:t.vt}); });
+  return out;
+}
+function raAbrir(){
+  if(!raPode()){ aviso('Recibos com valores ficam com a gestora.',true); return; }
+  modal2('raOv','<div class="imp-box"><p class="vazio">Carregando…</p></div>');
+  Promise.all([
+    raCarregar(),
+    CX.dados?null:sb.from('dp_colaboradores').select('*').then(function(r){ if(!r.error) CX.dados=r.data||[]; }),
+    TP.lista?null:(typeof tpCarregar==='function'?tpCarregar().catch(function(){}):null),
+    (typeof CADASTRO!=='undefined'&&CADASTRO)?null:(typeof carregarCadastro==='function'?carregarCadastro().catch(function(){}):null),
+    (typeof NM!=='undefined'&&(!NM.dados||!NM.dados.emp)&&typeof carregarEmpresasRecibo==='function')?carregarEmpresasRecibo().catch(function(){}):null
+  ]).then(function(){ raNovo(); },function(){ raNovo(); });
+}
+function raNovo(){
+  var e=raEmpresas()[0]||{nome:'',cnpj:''};
+  RA.form={tipo:'teste',pessoa:'',nome:'',cpf:'',funcao:'',empresa:e.nome,descricao:'',ref:'',itens:raItensVazios(),datas:[],forma:'PIX',chave:'',dataPag:hoje(),cidade:recCidade(e.nome),vias:2,assinar:true,clt:false};
+  raAplicaTipo(); RA.form.descricao=raDescPadrao(); raDesenhar();
+}
+function raAplicaTipo(){ var f=RA.form, on=raTipo(f.tipo).on||[]; RA_ITENS.forEach(function(i){ var it=f.itens[i.k]; it.on=on.indexOf(i.k)>=0; if(it.on&&!it.qtd) it.qtd=i.k==='outro'?'1':((f.datas||[]).length?String(f.datas.length):''); }); }
+function raQtdComum(){ var f=RA.form, q=''; RA_ITENS.forEach(function(i){ var it=f.itens[i.k]; if(!q&&it.on&&i.k!=='outro'&&it.qtd) q=it.qtd; }); return q; }
+function raItem(k,campo,v){
+  var f=RA.form, it=f.itens[k]; if(!it) return;
+  if(campo==='on'){ it.on=!!v; if(it.on&&!it.qtd) it.qtd=k==='outro'?'1':''; raDesenhar(); return; }
+  it[campo]=v; /* cada linha com a sua quantidade de dias */
+  if(k==='dias'&&(campo==='sal'||campo==='div')){ var u=raDiaSal(it); it.unit=u?nmMoeda(u):''; var x=el('raU_dias'); if(x) x.value=it.unit; }
+  raAtualizaResumo();
+}
+function raCampo(k,v){
+  var f=RA.form; if(!f) return; f[k]=v;
+  if(k==='empresa') f.cidade=recCidade(v);
+  if(k==='nome') f.nome=(v||'').toUpperCase();
+  if(k==='cpf') f.cpf=raCpfFmt(v);
+  if(k==='tipo'){ raAplicaTipo(); f.descricao=raDescPadrao(); }
+  if(['tipo','empresa','forma','vias','assinar'].indexOf(k)>=0) raDesenhar(); else raAtualizaResumo();
+}
+function raDescPadrao(){
+  var f=RA.form, t=raTipo(f.tipo), dias=raDiasTxt(f.datas||[]);
+  return t.desc.replace('{dias}',dias||'___/___');
+}
+function raEscolher(k){
+  var p=raPessoas().filter(function(x){ return x.k===k; })[0], f=RA.form; if(!p||!f) return;
+  f.pessoa=k; f.nome=p.nome; f.cpf=raCpfFmt(p.cpf); f.funcao=p.funcao; f.clt=!!(p.clt&&p.ativo);
+  var e=raEmpresaDe(p.empresa); if(e){ f.empresa=e.nome; f.cidade=recCidade(e.nome); }
+  f.chave=p.pix||''; f.banco=p.banco||'';
+  if(p.orig==='teste'){
+    f.tipo='teste'; f.datas=(p.datas||[]).slice(); var n=String(f.datas.length||'');
+    f.itens=raItensVazios(); f.itens.va.qtd=n; f.itens.vt.qtd=n; f.itens.dias.qtd=n;
+    if(parseFloat(p.va)) f.itens.va.unit=nmMoeda(p.va); if(parseFloat(p.vt)) f.itens.vt.unit=nmMoeda(p.vt);
+    raAplicaTipo();
+  } else {
+    f.datas=[];
+    /* VA e VT do dia vindos da ficha, quando houver */
+    var c=(CX.dados||[]).filter(function(x){ return 'c'+x.id===k; })[0]||{};
+    var sl=nmNum(c.salario)||0; f.itens.dias.salFicha=!!sl; f.itens.dias.sal=sl?nmMoeda(sl):''; var ud=raDiaSal(f.itens.dias); f.itens.dias.unit=ud?nmMoeda(ud):'';
+    if(!f.itens.va.unit&&parseFloat(c.va_diario)) f.itens.va.unit=nmMoeda(c.va_diario);
+    if(!f.itens.vt.unit&&parseFloat(c.passagem)) f.itens.vt.unit=nmMoeda(c.passagem);
+  }
+  f.descricao=raDescPadrao(); RA.busca=''; raDesenhar();
+}
+function raBusca(v){ RA.busca=v; var b=el('raSug'); if(b) b.innerHTML=raSugHtml(); }
+function raSugHtml(){
+  var q=chaveNome(RA.busca||''), qd=soDig(RA.busca);
+  if(!q&&!qd) return '';
+  var l=raPessoas().filter(function(p){ return (q&&chaveNome(p.nome).indexOf(q)>=0)||(qd.length>=3&&soDig(p.cpf).indexOf(qd)>=0); })
+    .sort(function(a,b){ return (b.ativo-a.ativo)||a.nome.localeCompare(b.nome); }).slice(0,8);
+  if(!l.length) return '<div class="ra-sg-v">Ninguém com esse nome. Digite os dados abaixo à mão.</div>';
+  return l.map(function(p){ return '<button type="button" class="ra-sg" onclick="raEscolher(\''+p.k+'\')"><b>'+esc(p.nome)+'</b><span>'+
+    (p.orig==='teste'?'<em class="t">🧪 teste prático</em>':(p.ativo?'<em>CLT</em>':'<em class="d">desligado</em>'))+esc(p.empresa||'')+(p.funcao?' · '+esc(p.funcao):'')+'</span></button>'; }).join('');
+}
+function raAtualizaResumo(){
+  var f=RA.form, v=raTotal(f), a=el('raVal'), b=el('raExt');
+  RA_ITENS.forEach(function(i){ var x=el('raS_'+i.k); if(x) x.textContent=moedaBR(raSub(f.itens[i.k])); });
+  if(a) a.textContent=moedaBR(v); if(b) b.textContent=v?'('+porExtenso(v)+')':'';
+  var pv=el('raPrev'); if(pv) pv.innerHTML='📄 No recibo: <b>'+esc(raDescCompleta(f.descricao,raItensForm(f)))+'</b>';
+}
+function raDesenhar(){
+  var f=RA.form; if(!f) return;
+  var emps=raEmpresas(), t=raTipo(f.tipo);
+  var inp=function(k,rot,extra,cls){ return '<label'+(cls?' class="'+cls+'"':'')+'>'+rot+'<input class="nm-in" value="'+esc(f[k]==null?'':f[k])+'" oninput="raCampo(\''+k+'\',this.value)" '+(extra||'')+'></label>'; };
+  var hist=(RA.lista||[]).slice().reverse().slice(0,8);
+  var h='<div class="imp-box ra-box" role="dialog" aria-label="Emitir recibo"><div class="imp-cab"><div><h2>🧾 Recibo de pagamento</h2><p>Para valores pagos fora da folha. Escolha a pessoa, o tipo e o valor: o resto sai pronto.</p></div><button type="button" class="nm-b" onclick="el(\'raOv\').classList.remove(\'on\')">✕</button></div>'+
+    '<div class="ra-bd">'+
+    (f.editando?'<div class="ra-edit"><span>✏️ Editando o recibo <b>'+esc(f.editando)+'</b>. O número continua o mesmo. Se a via antiga já foi assinada, descarte e peça a assinatura na nova.</span><button type="button" class="nm-b" onclick="raNovo()">Cancelar edição</button></div>':'')+
+    '<div class="rec-sec">1 · Quem recebe</div>'+
+    '<div class="ra-busca"><input class="nm-in" id="raBuscaIn" placeholder="🔎 Buscar por nome ou CPF (fichas CLT e teste prático)" value="'+esc(RA.busca)+'" oninput="raBusca(this.value)" autocomplete="off"><div id="raSug">'+raSugHtml()+'</div></div>'+
+    '<div class="rec-g">'+inp('nome','Nome completo','',"rec-lg")+inp('cpf','CPF','inputmode="numeric" placeholder="000.000.000-00"')+inp('funcao','Função (opcional)')+'</div>'+
+    '<div class="rec-sec">2 · Empresa pagadora</div><div class="rec-g">'+
+      '<label class="rec-lg">Empresa<select class="nm-in" onchange="raCampo(\'empresa\',this.value)">'+emps.map(function(e){ return '<option value="'+esc(e.nome)+'"'+(e.nome===f.empresa?' selected':'')+'>'+esc(e.nome)+(e.cnpj?' · '+esc(e.cnpj):' · sem CNPJ')+'</option>'; }).join('')+'</select></label></div>'+
+    '<div class="rec-sec">3 · O que está sendo pago</div>'+
+    '<div class="ra-tipos">'+RA_TIPOS.map(function(x){ return '<button type="button" class="ra-tp'+(x.id===f.tipo?' on':'')+'" onclick="raCampo(\'tipo\',\''+x.id+'\')">'+x.ic+' '+esc(x.t)+'</button>'; }).join('')+'</div>'+
+    (f.tipo==='dias'&&f.clt?'<p class="ra-av">⚠️ <b>Colaborador CLT ativo:</b> dia trabalhado a mais é verba salarial e o certo é lançar na folha (Onvio). Pago por recibo, pode ser cobrado depois como salário “por fora”, com reflexo em FGTS, INSS, férias e 13º.</p>':'')+
+    (f.tipo==='teste'?'<p class="ra-av ok">🧪 Teste prático: pague só VA e VT dos dias. Evite chamar de “salário” ou “diária”.</p>':'')+
+    '<div class="rec-g"><label class="rec-lg">Descrição<textarea class="nm-in" rows="2" oninput="raCampo(\'descricao\',this.value)">'+esc(f.descricao||'')+'</textarea><small class="ra-prev" id="raPrev"></small></label>'+
+      inp('ref','Referência / período (opcional)','placeholder="Ex.: dezembro/2026 · evento Rock in Rio"','rec-lg')+
+      '</div>'+
+    '<div class="rec-sec">Composição do valor <small style="text-transform:none;letter-spacing:0;color:var(--mut);font-weight:600">· marque o que entra neste pagamento</small></div>'+
+    '<div class="ra-comp"><div class="ra-ch"><span>Item</span><span>Qtd. dias</span><span>Valor unitário</span><span>Total</span></div>'+
+      RA_ITENS.map(function(i){ var it=f.itens[i.k];
+        return '<div class="ra-cl'+(it.on?' on':'')+'"><label class="ra-ck"><input type="checkbox"'+(it.on?' checked':'')+' onchange="raItem(\''+i.k+'\',\'on\',this.checked)"> '+esc(i.t)+'</label>'+
+          (it.on?'<input class="nm-in" id="raQ_'+i.k+'" inputmode="decimal" placeholder="'+(i.k==='outro'?'1':'0')+'" value="'+esc(it.qtd)+'" oninput="raItem(\''+i.k+'\',\'qtd\',this.value)">'+
+            '<span class="nm-money"><em>R$</em><input class="nm-in" id="raU_'+i.k+'" inputmode="decimal" placeholder="0,00" value="'+esc(it.unit)+'" oninput="raItem(\''+i.k+'\',\'unit\',this.value)"></span>'+
+            '<b id="raS_'+i.k+'" class="ra-sub"></b>'+
+            (i.k==='dias'?'<div class="ra-sal">Valor do dia = salário <span class="nm-money"><em>R$</em><input class="nm-in" inputmode="decimal" placeholder="salário" value="'+esc(it.sal||'')+'" oninput="raItem(\'dias\',\'sal\',this.value)"></span> ÷ <select class="nm-in" onchange="raItem(\'dias\',\'div\',+this.value)">'+[30,31].map(function(d){ return '<option value="'+d+'"'+(+it.div===d?' selected':'')+'>'+d+'</option>'; }).join('')+'</select>'+(it.salFicha?'<small>✓ salário da ficha</small>':(it.sal?'':'<small>sem salário na ficha: digite</small>'))+'</div>':'')+
+            (i.k==='outro'?'<input class="nm-in ra-od" placeholder="O que é este valor? (ex.: ajuda de combustível)" value="'+esc(it.desc)+'" oninput="raItem(\'outro\',\'desc\',this.value)">':'')
+          :'<span></span><span></span><span></span>')+'</div>'; }).join('')+
+      '<div class="ra-tot"><span>Total a pagar</span><b id="raVal"></b><small id="raExt"></small></div></div>'+
+    '<div class="rec-sec">4 · Pagamento</div><div class="rec-g">'+
+      '<label>Forma<select class="nm-in" onchange="raCampo(\'forma\',this.value)">'+['PIX','Dinheiro','Transferência bancária'].map(function(o){ return '<option'+(o===f.forma?' selected':'')+'>'+o+'</option>'; }).join('')+'</select></label>'+
+      (f.forma==='Dinheiro'?'':inp('chave',f.forma==='PIX'?'Chave PIX':'Banco / agência / conta'))+
+      inp('dataPag','Data do pagamento','type="date"')+inp('cidade','Local')+'</div>'+
+    '<div class="ra-ops"><label><input type="checkbox"'+(f.vias===2?' checked':'')+' onchange="raCampo(\'vias\',this.checked?2:1)"> ✂️ 2 vias na mesma folha (empresa + colaborador)</label>'+
+      '<label><input type="checkbox"'+(f.assinar?' checked':'')+' onchange="raCampo(\'assinar\',this.checked)"> ✍️ Sair com a minha assinatura pela empresa</label></div>'+
+    (hist.length?'<div class="rec-sec">Últimos recibos</div><div class="ra-hist">'+hist.map(function(r){ return '<div class="ra-h'+(f.editando===r.num?' ed':'')+'"><b>'+esc(r.num)+'</b><span>'+esc(r.nome)+'<small>'+esc(raTipo(r.tipo).t)+' · '+esc(r.dataPag?r.dataPag.split('-').reverse().join('/'):'')+(r.editadoEm?' · ✏️ editado':'')+'</small></span><em>'+esc(moedaBR(r.valor))+'</em><span class="ra-hb">'+(r.origem==='teste'?'<small class="ra-auto">🧪 do teste</small>':'<button type="button" class="nm-b" onclick="raEditar(\''+esc(r.num)+'\')" title="Corrigir este recibo">✏️ Editar</button>')+'<button type="button" class="nm-b" onclick="raSegundaVia(\''+esc(r.num)+'\')" title="Imprimir de novo">🖨 2ª via</button></span></div>'; }).join('')+'</div>':'')+
+    '</div><div class="ra-ft">'+(f.editando?'':'<button type="button" class="nm-b" onclick="raNovo()">Limpar</button>')+'<button type="button" class="nm-b pri" onclick="raGerar()">'+(f.editando?'💾 Salvar alterações e imprimir':'🧾 Gerar recibo')+'</button></div></div>';
+  modal2('raOv',h); raAtualizaResumo();
+}
+function raGerar(){
+  var f=RA.form, v=raTotal(f), e=raEmpresaDe(f.empresa)||{nome:f.empresa,cnpj:''};
+  if(!f.nome.trim()){ aviso('Informe quem recebe.',true); return; }
+  if(soDig(f.cpf).length!==11){ aviso('Informe o CPF completo de quem recebe.',true); return; }
+  if(!(v>0)){ aviso('Preencha a quantidade de dias e o valor unitário de pelo menos um item.',true); return; }
+  var itens=[]; RA_ITENS.forEach(function(i){ var it=f.itens[i.k]; if(it.on&&raSub(it)>0) itens.push({k:i.k,t:i.k==='outro'?((it.desc||'').trim()||'Outro valor'):i.t,qtd:raQ(it.qtd),unit:nmNum(it.unit)||0,tot:raSub(it),dia:i.k!=='outro',sal:i.k==='dias'?(nmNum(it.sal)||0):0,div:i.k==='dias'?(+it.div||30):0}); });
+  if(!(f.descricao||'').trim()){ aviso('Escreva a descrição do pagamento.',true); return; }
+  var r={num:'',tipo:f.tipo,criado:new Date().toISOString(),por:(EU&&EU.nome)||'',pessoa:f.pessoa||'',nome:f.nome.trim(),cpf:f.cpf,funcao:f.funcao||'',
+    empresa:{nome:e.nome,cnpj:e.cnpj||''},descricao:f.descricao.trim(),ref:(f.ref||'').trim(),itens:itens,valor:v,
+    forma:f.forma,chave:f.forma==='Dinheiro'?'':(f.chave||''),dataPag:f.dataPag||hoje(),cidade:f.cidade||recCidade(e.nome),vias:f.vias,assinar:!!f.assinar};
+  var ed=f.editando;
+  raCarregar().then(function(l){
+    if(ed){ var k=-1; l.forEach(function(x,i){ if(x.num===ed) k=i; }); if(k<0) throw 'sumiu';
+      var o=l[k]; r.num=o.num; r.criado=o.criado; r.por=o.por; r.editadoEm=new Date().toISOString(); r.editadoPor=(EU&&EU.nome)||'';
+      r.historico=(o.historico||[]).concat([{em:r.editadoEm,por:r.editadoPor,valorAntes:o.valor,valorDepois:r.valor}]);
+      if(!raImprimir(r)) throw 'popup'; l[k]=r; }
+    else { r.num=raProximoNum(); if(!raImprimir(r)) throw 'popup'; l.push(r); }
+    RA.lista=l; return kvSalvar('recibos-avulsos',l); })
+    .then(function(){ aviso(ed?'✓ Recibo '+r.num+' corrigido e salvo.':'✓ Recibo '+r.num+' gerado e registrado.'); raNovo(); })
+    .catch(function(x){ if(x==='sumiu') aviso('Não achei esse recibo no histórico. Abra de novo e tente outra vez.',true); else if(x!=='popup') aviso('O recibo abriu, mas não consegui registrar no sistema. Tente de novo.',true); });
+}
+/* editar um recibo já emitido: mesmo número, guarda quem e quando alterou */
+function raEditar(num){
+  var r=(RA.lista||[]).filter(function(x){ return x.num===num; })[0]; if(!r) return;
+  var it=raItensVazios(), lst=r.itens||((r.qtd&&r.unit)?[{k:'outro',t:'Valor',qtd:r.qtd,unit:r.unit}]:(r.valor?[{k:'outro',t:'Valor',qtd:1,unit:r.valor}]:[]));
+  lst.forEach(function(i){ var k=it[i.k]?i.k:'outro', o=it[k]; o.on=true; o.qtd=String(i.qtd==null?'':i.qtd).replace('.',','); o.unit=nmMoeda(i.unit); if(k==='dias'&&i.sal){ o.sal=nmMoeda(i.sal); o.div=i.div||30; o.salFicha=false; } if(k==='outro'&&i.t&&i.t!=='Outro valor'&&i.t!=='Valor') o.desc=i.t; });
+  RA.form={editando:r.num,tipo:r.tipo,pessoa:r.pessoa||'',nome:r.nome||'',cpf:r.cpf||'',funcao:r.funcao||'',empresa:(r.empresa||{}).nome||'',descricao:r.descricao||'',ref:r.ref||'',
+    itens:it,datas:[],forma:r.forma||'PIX',chave:r.chave||'',dataPag:r.dataPag||hoje(),cidade:r.cidade||'',vias:r.vias||2,assinar:r.assinar!==false,clt:false};
+  var c=(CX.dados||[]).filter(function(x){ return r.pessoa&&'c'+x.id===r.pessoa; })[0]; if(c&&typeof equipe==='function') RA.form.clt=equipe(c)==='interna'&&ativoEm(c,hoje());
+  RA.busca=''; raDesenhar(); var b=document.querySelector('#raOv .ra-bd'); if(b) b.scrollTop=0;
+}
+function raSegundaVia(num){ var r=(RA.lista||[]).filter(function(x){ return x.num===num; })[0]; if(r) raImprimir(r,true); }
+function raImprimir(r,segunda,win){
+  var br=function(i){ return i?i.slice(0,10).split('-').reverse().join('/'):'____/____/______'; };
+  var linha=function(rot,val){ return '<tr><th>'+rot+'</th><td>'+(val?esc(val):'<span class="vz">—</span>')+'</td></tr>'; };
+  var t=raTipo(r.tipo), its=r.itens||((r.qtd&&r.unit)?[{t:'Valor',qtd:r.qtd,unit:r.unit,tot:r.valor,dia:true}]:[]);
+  var nf=function(n){ return String(n).replace('.',','); };
+  var comp=its.length?'<table class="comp"><tr><th>Composição</th><th class="n">Qtd. dias</th><th class="n">Valor unitário</th><th class="n">Total</th></tr>'+
+    its.map(function(i){ return '<tr><td>'+esc(i.t)+(i.sal?' <small>(salário '+esc(moedaBR(i.sal))+' ÷ '+esc(i.div||30)+')</small>':'')+'</td><td class="n">'+(i.sem?'—':esc(nf(i.qtd))+(i.dia?(i.qtd==1?' dia':' dias'):''))+'</td><td class="n">'+(i.sem?'—':esc(moedaBR(i.unit)))+'</td><td class="n">'+esc(moedaBR(i.tot))+'</td></tr>'; }).join('')+
+    '<tr class="tt"><td colspan="3">Total pago</td><td class="n">'+esc(moedaBR(r.valor))+'</td></tr></table>':'';
+  var dfull=raDescCompleta(r.descricao,its);
+  var decl='Recebi de <b>'+esc(r.empresa.nome)+'</b>'+(r.empresa.cnpj?', CNPJ '+esc(r.empresa.cnpj)+',':'')+' a importância de <b>'+esc(moedaBR(r.valor))+'</b> ('+esc(porExtenso(r.valor))+'), referente a: '+esc(dfull.replace(/\.$/,''))+(r.ref?' ('+esc(r.ref)+')':'')+'. Pelo que dou plena quitação quanto a este valor.';
+  var via=function(nomeVia){ return '<section class="via">'+
+    '<div class="top"><img src="'+NM_LOGO+'" alt="ILED"><div><h1>Recibo de Pagamento</h1><p>'+esc(r.origem==='porfora'?'💵 Valores do mês':t.ic+' '+t.t)+(nomeVia?' · <b>'+nomeVia+'</b>':'')+'</p></div><div class="dir"><b>Nº '+esc(r.num)+'</b><br>'+(segunda?'2ª via · ':'')+'Emitido em '+esc(br(r.criado))+(r.editadoEm?'<br>Revisado em '+esc(br(r.editadoEm)):'')+'</div></div>'+
+    '<div class="cx"><div class="vl"><div><small>Valor recebido</small><b>'+esc(moedaBR(r.valor))+'</b></div><i>('+esc(porExtenso(r.valor))+')</i></div>'+
+    '<table>'+linha('Recebedor',r.nome)+linha('CPF'+(r.funcao?' · Função':''),r.cpf+(r.funcao?' · '+r.funcao:''))+linha('Empresa pagadora',r.empresa.nome+(r.empresa.cnpj?' · CNPJ '+r.empresa.cnpj:''))+
+      '<tr><th>Descrição</th><td>'+esc(dfull)+(r.ref?'<br><small>'+esc(r.ref)+'</small>':'')+'</td></tr>'+
+      linha('Pagamento',r.forma+(r.chave?' · '+r.chave:'')+' · em '+br(r.dataPag))+'</table>'+comp+
+    '<p class="decl">'+decl+'</p>'+
+    '<p class="loc">'+esc(r.cidade||'Brasília/DF')+', '+esc(recDataExt(r.dataPag))+'.</p>'+
+    '<div class="ass"><div class="col"><div class="sg"></div><div class="ln"><b>'+esc(r.nome)+'</b><br>Recebedor · CPF '+esc(r.cpf||'______________')+'</div></div>'+
+      '<div class="col"><div class="sg">'+(r.assinar!==false?'<img src="'+ASSIN_DP+'" alt="Assinatura">':'')+'</div><div class="ln"><b>'+esc(r.empresa.nome)+'</b><br>'+(r.assinar!==false?esc(ASSIN_DP_NOME)+' · '+esc(ASSIN_DP_CARGO):(r.porNome?esc(r.porNome)+' · RH/DP':'Pela empresa'))+'</div></div></div>'+
+    '<div class="rod"><span>Dados usados só para comprovação de pagamento (LGPD · Lei 13.709/2018).</span><span>Central DP · ILED · '+esc(r.num)+'</span></div></div></section>'; };
+  var duas=r.vias===2;
+  var html='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Recibo '+esc(r.num)+' · '+esc(r.nome)+'</title><style>'+
+    '@page{size:A4;margin:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}body{font-family:Helvetica,Arial,sans-serif;color:#222;margin:0;font-size:11.5px}'+
+    '.via{height:'+(duas?'148.5mm':'auto')+';overflow:hidden;display:flex;flex-direction:column}.via+.via{border-top:1.5px dashed #999;position:relative}.via+.via:before{content:"✂";position:absolute;top:-10px;left:14px;background:#fff;color:#999;font-size:13px;padding:0 4px}'+
+    '.top{background:#0d0d0f;color:#fff;display:flex;align-items:center;gap:12px;padding:'+(duas?'10px 30px':'16px 34px')+';border-bottom:4px solid #d60000}.top img{width:50px;height:40px;object-fit:contain;background:#262628;padding:3px}'+
+    '.top h1{font-size:16px;margin:0}.top p{margin:2px 0 0;color:#b9babe;font-size:11px}.top p b{color:#fff}.top .dir{margin-left:auto;text-align:right;color:#b9babe;font-size:11px;line-height:1.6}.top .dir b{color:#fff;font-size:12.5px}'+
+    '.cx{padding:'+(duas?'10px 30px 8px':'18px 34px')+';flex:1;display:flex;flex-direction:column}'+
+    '.vl{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid #e2e3e7;border-left:5px solid #d60000;padding:7px 12px;margin-bottom:8px}.vl small{display:block;color:#5f6269;font-size:10px;text-transform:uppercase;letter-spacing:.6px}.vl b{font-size:20px}.vl i{font-style:normal;color:#444;font-size:11px;max-width:380px;text-align:right}'+
+    'table{width:100%;border-collapse:collapse}th,td{border:1px solid #e2e3e7;padding:4px 8px;text-align:left;vertical-align:top}th{width:24%;background:#0d0d0f;color:#fff;font-weight:600;font-size:10.5px}td small{color:#666}.vz{color:#aaa}'+
+    '.comp{margin-top:6px}.comp th{width:auto;background:#0d0d0f}.comp .n{text-align:right;width:17%;white-space:nowrap}.comp tr.tt td{font-weight:700;border-top:2px solid #d60000;background:#fff5f5}'+
+    '.decl{margin:8px 0 0;line-height:1.45;text-align:justify}.loc{margin:6px 0 0}'+
+    '.ass{margin-top:auto;display:flex;justify-content:space-between;gap:30px}.ass .col{flex:1}.ass .sg{height:'+(duas?'44px':'60px')+';display:flex;align-items:flex-end;justify-content:center}.ass .sg img{max-height:'+(duas?'44px':'58px')+';max-width:75%;margin-bottom:-5px}.ass .ln{border-top:1px solid #333;padding-top:4px;line-height:1.5;font-size:10.5px;text-align:center}'+
+    '.rod{margin-top:6px;font-size:8.5px;color:#999;display:flex;justify-content:space-between;border-top:1px solid #eee;padding-top:3px}'+
+    (duas?'body{font-size:10.3px}th,td{padding:2.4px 8px}.top{padding:7px 30px}.top img{width:40px;height:32px}.top h1{font-size:14.5px}.cx{padding:7px 30px 5px}.vl{padding:4px 12px;margin-bottom:5px}.vl b{font-size:17px}.comp{margin-top:5px}.decl{margin-top:5px;line-height:1.33}.loc{margin-top:3px}.ass .sg{height:34px}.ass .sg img{max-height:36px}.ass .ln{font-size:10px;line-height:1.35;padding-top:3px}.rod{margin-top:3px}':'')+
+    '</style></head><body>'+(duas?via('Via da empresa')+via('Via do colaborador'):via(''))+
+    '<script>window.onload=function(){ setTimeout(function(){ window.print(); },300); };<\/script></body></html>';
+  if(win==='html') return html;
+  return raEscrever(win||window.open('','_blank'),html);
+}
+function raEscrever(w,html){ if(!w){ aviso('O navegador bloqueou a janela do recibo. Permita pop-ups para esta página.',true); return false; }
+  try{ w.document.open(); w.document.write(html); w.document.close(); }catch(e){ return false; } return true; }
+/* vários recibos num PDF só (um por folha) */
+function raImprimirVarios(lista,w){
+  if(!lista.length) return false;
+  var hs=lista.map(function(r){ return raImprimir(r,false,'html'); });
+  var css=(hs[0].match(/<style>[\s\S]*?<\/style>/)||[''])[0].replace('</style>','.pg{page-break-after:always}.pg:last-child{page-break-after:auto}</style>');
+  var corpo=hs.map(function(h){ var m=h.match(/<body>([\s\S]*?)<script>/); return '<div class="pg">'+(m?m[1]:'')+'</div>'; }).join('');
+  return raEscrever(w,'<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Recibos ('+lista.length+')</title>'+css+'</head><body>'+corpo+'<script>window.onload=function(){ setTimeout(function(){ window.print(); },400); };<\/script></body></html>');
+}
+function raJanela(){ var w=null; try{ w=window.open('','_blank'); if(w) w.document.write('<p style="font-family:Arial,sans-serif;padding:24px;color:#444">🧾 Gerando o recibo…</p>'); }catch(e){} if(!w) aviso('O navegador bloqueou a janela do recibo. Permita pop-ups para esta página.',true); return w; }
+/* estilo da tela (enxuto, no padrão das outras janelas) */
+(function(){ var s=document.createElement('style'); s.textContent=
+  '.ra-box{width:min(760px,100%)}.ra-bd{padding:2px 20px 10px;max-height:68vh;overflow:auto}'+
+  '.ra-busca{position:relative;margin-bottom:8px}.ra-busca>.nm-in{width:100%}#raSug{display:flex;flex-direction:column;gap:4px;margin-top:6px}'+
+  '.ra-sg{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:10px;padding:8px 12px;color:inherit;cursor:pointer;font:inherit}.ra-sg:hover{border-color:#ff6b62;background:rgba(255,80,70,.08)}'+
+  '.ra-sg span{font-size:12px;color:var(--mut)}.ra-sg em{font-style:normal;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;margin-right:6px;background:rgba(61,220,132,.12);color:#5fe39a}.ra-sg em.t{background:rgba(120,160,255,.14);color:#9db8ff}.ra-sg em.d{background:rgba(255,255,255,.08);color:var(--mut)}.ra-sg-v{font-size:12px;color:var(--mut);padding:4px 2px}'+
+  '.ra-tipos{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.ra-tp{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:999px;padding:6px 12px;color:inherit;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}.ra-tp.on{background:#d60000;border-color:#d60000;color:#fff}'+
+  '.ra-av{font-size:12px;line-height:1.45;margin:0 0 8px;padding:8px 12px;border-radius:10px;background:rgba(255,176,32,.1);border:1px solid rgba(255,176,32,.3);color:#ffd27a}.ra-av.ok{background:rgba(120,160,255,.08);border-color:rgba(120,160,255,.25);color:#b9ccff}'+
+  '.ra-comp{border:1px solid var(--line);border-radius:12px;overflow:hidden}.ra-ch,.ra-cl{display:grid;grid-template-columns:1.6fr 90px 1fr 110px;gap:8px;align-items:center;padding:7px 12px}'+
+  '.ra-ch{background:#0d0d0f;font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:#cfd0d4}.ra-ch span:nth-child(n+2){text-align:right}.ra-cl{border-top:1px solid var(--line);font-size:12.5px}.ra-cl:not(.on){color:var(--mut)}.ra-cl .nm-in{width:100%;text-align:right}'+
+  '.ra-ck{display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer}.ra-sub{text-align:right;font-variant-numeric:tabular-nums}.ra-sal{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--mut);padding:2px 0 2px 26px}.ra-sal .nm-money{width:150px}.ra-sal select.nm-in{width:70px;text-align:left}.ra-sal small{color:#5fe39a;font-weight:600}.ra-prev{display:block;font-weight:500;font-size:11.5px;line-height:1.45;margin-top:4px;color:var(--mut)}.ra-prev b{font-weight:600;color:#e7e8ea}.ra-od{grid-column:1/-1;text-align:left!important}'+
+  '.ra-tot{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:10px 14px;border-top:2px solid #d60000;background:rgba(214,0,0,.08)}.ra-tot span{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;color:#ff6b62}.ra-tot b{font-size:20px;margin-left:auto}.ra-tot small{color:var(--mut);font-size:12px;flex-basis:100%;text-align:right}'+
+  '.ra-ops{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:12px}.ra-ops label{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;cursor:pointer}'+
+  '.ra-hist{display:flex;flex-direction:column;gap:4px}.ra-h{display:grid;grid-template-columns:110px 1fr auto auto;align-items:center;gap:10px;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.03);font-size:12.5px}.ra-h span small{display:block;color:var(--mut);font-size:11px}.ra-h em{font-style:normal;font-weight:700;font-variant-numeric:tabular-nums}'+
+  '.ra-edit{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0 4px;padding:9px 12px;border-radius:10px;background:rgba(255,176,32,.1);border:1px solid rgba(255,176,32,.35);color:#ffd27a;font-size:12.5px;line-height:1.4}.ra-edit b{color:#fff}'+
+  '.ra-hb{display:flex;gap:6px}.ra-h.ed{outline:1px solid rgba(255,176,32,.5)}'+
+  '.ra-auto{font-size:11px;color:#9db8ff;align-self:center}.vfr-b{margin-right:4px;opacity:.55}.vfr-b.on{opacity:1}.vfr-b.mud{opacity:1;background:rgba(255,176,32,.18)!important;border-radius:6px}'+
+  '.ra-ft{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--line)}';
+  document.head.appendChild(s); })();
+/* botão na tela de Internos, ao lado de Segurança / Teste prático / Importar planilha */
+(function(){
+  if(typeof cxListaHtml!=='function') return;
+  var _lh=cxListaHtml;
+  cxListaHtml=function(compacta){
+    var h=_lh.apply(this,arguments);
+    if(compacta||CX.view==='pjs'||!raPode()) return h;
+    return h.replace('<div class="cx-acoes">','<div class="cx-acoes"><button type="button" class="ind-bt" onclick="raAbrir()" title="Recibo de pagamento avulso (teste prático, dias, ajuda de custo, reembolso)">🧾 Emitir recibo</button>');
+  };
+})();
+/* ===================== TESTE PRÁTICO → RECIBO AUTOMÁTICO =====================
+   Ao salvar o teste (com dias), o recibo de VA e VT já abre para baixar e colher a assinatura.
+   Se mudar dias ou valores depois, o recibo é refeito com o MESMO número. Botão 🧾 Recibo em cada candidato. */
+function raTpSig(t){ var x=tpTotal(t); return JSON.stringify([(t.datas||[]).slice().sort(),+t.va||0,+t.vt||0,x.dias,(t.nome||'').trim(),soDig(t.cpf),t.empresa||'',t.pix||'']); }
+function raRecDoTeste(t,ex){
+  var x=tpTotal(t), d=x.dias, va=parseFloat(t.va)||0, vt=parseFloat(t.vt)||0, its=[];
+  if(va) its.push({k:'va',t:'Vale-alimentação (VA)',qtd:d,unit:va,tot:Math.round(va*d*100)/100,dia:true});
+  if(vt) its.push({k:'vt',t:'Vale-transporte (VT)',qtd:d,unit:vt,tot:Math.round(vt*d*100)/100,dia:true});
+  var e=raEmpresaDe(t.empresa)||{nome:t.empresa||'',cnpj:''}, mestre=!!(EU&&EU.master);
+  return {num:ex?ex.num:'',tipo:'teste',origem:'teste',tpId:t.id,sig:raTpSig(t),criado:ex?ex.criado:new Date().toISOString(),por:ex?ex.por:((EU&&EU.nome)||''),
+    pessoa:'t'+t.id,nome:(t.nome||'').trim().toUpperCase(),cpf:raCpfFmt(t.cpf||''),funcao:t.funcao||'',empresa:{nome:e.nome,cnpj:e.cnpj||''},
+    descricao:raTipo('teste').desc.replace('{dias}',raDiasTxt(t.datas||[])||'___/___'),ref:'',itens:its,valor:Math.round((va+vt)*d*100)/100,
+    forma:'PIX',chave:t.pix||'',dataPag:(ex&&ex.dataPag)||hoje(),cidade:recCidade(e.nome),vias:2,assinar:mestre,porNome:mestre?'':((EU&&EU.nome)||'')};
+}
+function raEmitirTeste(t,w){
+  return raCarregar().then(function(l){
+    var k=-1; l.forEach(function(x,i){ if(x.tpId===t.id) k=i; });
+    var ex=k>=0?l[k]:null, r=raRecDoTeste(t,ex);
+    if(ex){ if(ex.sig!==r.sig){ r.editadoEm=new Date().toISOString(); r.editadoPor=(EU&&EU.nome)||''; } else if(ex.editadoEm){ r.editadoEm=ex.editadoEm; } l[k]=r; }
+    else { r.num=raProximoNum(); l.push(r); }
+    if(!raImprimir(r,false,w)) throw 'popup';
+    RA.lista=l; return kvSalvar('recibos-avulsos',l).then(function(){ return r; });
+  }).then(function(r){ aviso('🧾 Recibo '+r.num+' do teste de '+r.nome+': salve o PDF e colha a assinatura do candidato nas 2 vias.'); try{ tpDesenhar(); }catch(e){} })
+    .catch(function(x){ if(w) try{ w.close(); }catch(e){} if(x!=='popup') aviso('Não consegui gerar o recibo do teste. Tente pelo botão 🧾 Recibo.',true); });
+}
+function raTesteRecibo(id){ var t=(TP.lista||[]).find(function(x){ return x.id===id; }); if(!t) return;
+  if(!tpTotal(t).dias){ aviso('Lance os dias de teste antes de gerar o recibo.',true); return; }
+  var w=raJanela(); if(w) raEmitirTeste(t,w); }
+(function(){
+  if(typeof tpSalvar!=='function') return;
+  var _ab=tpAbrir; tpAbrir=function(){ raCarregar().catch(function(){}); return _ab.apply(this,arguments); };
+  var _sv=tpSalvar;
+  tpSalvar=function(){
+    var f=TP.form?JSON.parse(JSON.stringify(TP.form)):null, w=null;
+    if(f&&(f.nome||'').trim()&&(f.datas||[]).length&&tpTotal(f).tot>0){
+      var ex=(RA.lista||[]).filter(function(x){ return x.tpId===f.id; })[0];
+      if(!ex||ex.sig!==raTpSig(f)) w=raJanela();      /* abre já no clique (senão o navegador bloqueia) */
+    }
+    var r=_sv.apply(this,arguments);
+    if(w){ if(TP.form&&TP.form.id===f.id){ try{ w.close(); }catch(e){} } else setTimeout(function(){ raEmitirTeste(f,w); },600); }
+    return r;
+  };
+  var _ds=tpDesenhar;
+  tpDesenhar=function(){
+    var r=_ds.apply(this,arguments);
+    try{ (document.querySelectorAll('#tpOv .tp-i')||[]).forEach(function(row){
+      var b=row.querySelector('[onclick^="tpFinanceiro("]'); if(!b||row.querySelector('.ra-tpb')) return;
+      var id=(/tpFinanceiro\('([^']+)'\)/.exec(b.getAttribute('onclick'))||[])[1]; if(!id) return;
+      var rc=(RA.lista||[]).filter(function(x){ return x.tpId===id; })[0];
+      var nb=document.createElement('button'); nb.type='button'; nb.className='nm-b ra-tpb'; nb.title=rc?'Recibo '+rc.num+' (baixar de novo)':'Gerar o recibo para o candidato assinar';
+      nb.innerHTML=rc?'🧾 '+esc(rc.num.replace(/^RP-\d{4}-/,'nº ')):'🧾 Recibo'; nb.onclick=function(){ raTesteRecibo(id); };
+      b.parentNode.insertBefore(nb,b.nextSibling);
+    }); }catch(e){}
+    return r;
+  };
+})();
+
+/* ===================== GRATIFICAÇÕES E VALORES POR FORA → RECIBO (OPCIONAL) =====================
+   🧾 na linha = recibo daquela pessoa · "🧾 Recibos do mês" = todos num PDF (um por folha).
+   Número próprio RF-AAAA-NNNN. Só o número fica guardado (kv 'recibos-por-fora'); os valores
+   continuam só na tabela protegida dp_por_fora, e o recibo é sempre remontado a partir dela. */
+var VFR={map:null};
+function vfrCarregar(){ return kvLer('recibos-por-fora',{}).then(function(m){ VFR.map=(m&&typeof m==='object'&&!Array.isArray(m))?m:{}; return VFR.map; }); }
+function vfrProximo(){ var a=String(new Date().getFullYear()), mx=0; Object.keys(VFR.map||{}).forEach(function(k){ var m=/^RF-(\d{4})-(\d+)$/.exec((VFR.map[k]||{}).num||''); if(m&&m[1]===a) mx=Math.max(mx,+m[2]); }); return 'RF-'+a+'-'+String(mx+1).padStart(4,'0'); }
+function vfrMesTxt(M){ var b=String(M||''), base=b.slice(0,7), t=''; try{ t=nomeMes(base).toLowerCase(); }catch(e){ t=base; } if(/-13/.test(b.slice(7))) t+=' (13º salário)'; else if(/-F/.test(b.slice(7))) t+=' (férias)'; return t; }
+function vfrMonta(row,c,M){
+  var its=[], fixo=vfN(row.fixo), ds=vfDesc(row), lista=[];
+  if(fixo){ var comp=Math.round((fixo-vfN(row.folha))*100)/100; if(comp) its.push({k:'comp',t:'Valor complementar',qtd:1,unit:comp,tot:comp,sem:true}); }
+  if(ds) its.push({k:'desc',t:'(−) Descontos'+((row.descontos||[]).map(function(d){ return d.m||''; }).filter(Boolean).length?' · '+(row.descontos||[]).map(function(d){ return d.m||''; }).filter(Boolean).join(', '):''),qtd:1,unit:-ds,tot:-ds,sem:true});
+  if(vfN(row.gratif)){ its.push({k:'grat',t:'Gratificação',qtd:1,unit:vfN(row.gratif),tot:vfN(row.gratif),sem:true}); lista.push('gratificação'); }
+  if(vfN(row.dias)&&vfN(row.valor_dia)){ var td=Math.round(vfN(row.dias)*vfN(row.valor_dia)*100)/100; its.push({k:'vfdias',t:'Dias trabalhados',qtd:vfN(row.dias),unit:vfN(row.valor_dia),tot:td,dia:true}); lista.push(String(vfN(row.dias)).replace('.',',')+(vfN(row.dias)===1?' dia trabalhado':' dias trabalhados')); }
+  if(vfN(row.va)){ its.push({k:'vav',t:'Vale-alimentação (VA)',qtd:1,unit:vfN(row.va),tot:vfN(row.va),sem:true}); }
+  if(vfN(row.vt)){ its.push({k:'vtv',t:'Vale-transporte (VT)',qtd:1,unit:vfN(row.vt),tot:vfN(row.vt),sem:true}); }
+  if(vfN(row.va)&&vfN(row.vt)) lista.push('auxílio alimentação e transporte (VA e VT)'); else if(vfN(row.va)) lista.push('auxílio alimentação (VA)'); else if(vfN(row.vt)) lista.push('auxílio transporte (VT)');
+  if(fixo&&its.some(function(i){ return i.k==='comp'; })) lista.unshift('valor complementar');
+  var e=raEmpresaDe(row.empresa)||{nome:row.empresa||'',cnpj:''}, nm=lista.length?(lista.length===1?lista[0]:lista.slice(0,-1).join(', ')+' e '+lista[lista.length-1]):'valores do mês';
+  var mp=(VFR.map||{})[row.id]||{};
+  return {num:mp.num||'',tipo:'outro',origem:'porfora',criado:mp.em||new Date().toISOString(),nome:String(row.colaborador||c.nome||'').toUpperCase(),cpf:raCpfFmt(c.cpf||''),funcao:c.funcao||'',
+    empresa:{nome:e.nome,cnpj:e.cnpj||''},descricao:'Valores referentes a '+vfrMesTxt(M)+': '+nm+'.',ref:'',itens:its,valor:vfTotal(row),
+    forma:c.pix?'PIX':'Transferência bancária',chave:c.pix||'',dataPag:String(row.data_pagamento||vfPagPadrao(String(M).slice(0,7))||hoje()).slice(0,10),cidade:recCidade(e.nome),vias:2,assinar:true};
+}
+function vfrEmitir(rows,w){
+  var M=VF.mes, ids=rows.map(function(r){ return r.colaborador_id; }).filter(Boolean);
+  return Promise.all([
+    vfrCarregar(),
+    ids.length?sb.from('dp_colaboradores').select('*').in('id',ids).then(function(r){ return r.data||[]; },function(){ return []; }):Promise.resolve([]),
+    (typeof CADASTRO!=='undefined'&&CADASTRO)?null:(typeof carregarCadastro==='function'?carregarCadastro().catch(function(){}):null)
+  ]).then(function(rs){
+    var cs={}, novos=0; rs[1].forEach(function(c){ cs[c.id]=c; });
+    var lista=rows.map(function(row){
+      if(!VFR.map[row.id]){ VFR.map[row.id]={num:vfrProximo(),em:new Date().toISOString(),comp:M}; novos++; }
+      var r=vfrMonta(row,cs[row.colaborador_id]||{},M);
+      if(VFR.map[row.id].v!=null&&VFR.map[row.id].v!==r.valor){ r.editadoEm=new Date().toISOString(); }
+      VFR.map[row.id].v=r.valor; return r; });
+    if(!(lista.length===1?raImprimir(lista[0],false,w):raImprimirVarios(lista,w))) throw 'popup';
+    return kvSalvar('recibos-por-fora',VFR.map).then(function(){ return lista; });
+  }).then(function(l){ aviso('🧾 '+(l.length===1?'Recibo '+l[0].num+' de '+l[0].nome:l.length+' recibos')+' gerado'+(l.length>1?'s':'')+': salve o PDF e colha a assinatura.'); try{ vfDesenhar(); }catch(e){} })
+    .catch(function(x){ if(w) try{ w.close(); }catch(e){} if(x!=='popup') aviso('Não consegui gerar o recibo. Tente de novo.',true); });
+}
+function vfrUm(id){ var r=vfAchar(id); if(!r) return; if(!(vfTotal(r)>0)){ aviso('Total zerado ou negativo: confira os valores antes do recibo.',true); return; } var w=raJanela(); if(w) vfrEmitir([r],w); }
+function vfrTodos(){ var l=VF.linhas.filter(function(r){ return vfTotal(r)>0; }); if(!l.length){ aviso('Nenhuma pessoa com valor a pagar neste mês.',true); return; } var w=raJanela(); if(w) vfrEmitir(l,w); }
+(function(){
+  if(typeof vfDesenhar!=='function') return;
+  var _ab=vfAbrir; vfAbrir=function(){ vfrCarregar().then(function(){ try{ if(el('vfOv')&&el('vfOv').classList.contains('on')) vfDesenhar(); }catch(e){} },function(){}); return _ab.apply(this,arguments); };
+  var _ds=vfDesenhar;
+  vfDesenhar=function(){
+    var r=_ds.apply(this,arguments);
+    try{
+      var ac=document.querySelector('#vfOv .vf-acts');
+      if(ac&&VF.linhas.length&&!ac.querySelector('.vfr-all')){ var b=document.createElement('button'); b.type='button'; b.className='nm2-b vfr-all'; b.innerHTML='🧾 Recibos do mês'; b.title='Opcional: um recibo por pessoa, num PDF só'; b.onclick=vfrTodos; ac.appendChild(b); }
+      VF.linhas.forEach(function(row){
+        var tr=el('vfR_'+row.id); if(!tr||tr.querySelector('.vfr-b')) return;
+        var td=tr.lastElementChild, m=(VFR.map||{})[row.id], mud=m&&m.v!=null&&m.v!==vfTotal(row);
+        var b=document.createElement('button'); b.type='button'; b.className='vf-x vfr-b'+(m?' on':'')+(mud?' mud':'');
+        b.title=m?('Recibo '+m.num+(mud?' · o valor mudou: gere de novo':' · baixar de novo')):'Emitir recibo (opcional)';
+        b.textContent='🧾'; b.onclick=function(){ vfrUm(row.id); }; td.insertBefore(b,td.firstChild);
+      });
+    }catch(e){}
+    return r;
+  };
+})();
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v152'; })) NOVIDADES.unshift({v:'v152',data:'10/12/2026',itens:[
+  ['🧪','Recibo do teste prático','Ao salvar o teste com os dias, o recibo de VA e VT já abre para salvar em PDF e colher a assinatura do candidato (2 vias). Mudou dias ou valores? Sai de novo com o mesmo número. Botão 🧾 em cada candidato para baixar de novo.']
+]}); }catch(e){}
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v152'&&n.gestora; })) NOVIDADES.unshift({v:'v152',gestora:true,data:'10/12/2026',itens:[
+  ['🧾','Recibo nas Gratificações e valores por fora (opcional)','🧾 na linha emite o recibo daquela pessoa; "🧾 Recibos do mês" gera todos num PDF, um por folha. Número próprio RF-AAAA-NNNN; se o valor mudar, o 🧾 fica amarelo para gerar de novo.']
+]}); }catch(e){}
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v151'; })) NOVIDADES.unshift({v:'v151',gestora:true,data:'10/12/2026',itens:[
+  ['🧾','Emitir recibo (Internos)','Recibo de pagamento para valores fora da folha: teste prático, dias, ajuda de custo, reembolso e prêmio. O valor sai montado por item (VA, VT, dias trabalhados), cada um com a sua quantidade de dias; o dia trabalhado é o salário da ficha ÷ 30 ou 31. Busca a pessoa na ficha ou no teste prático, escreve o valor por extenso, numera (RP-AAAA-NNNN), sai em 2 vias na folha e guarda o histórico com 2ª via e ✏️ Editar (mesmo número, marca a data da revisão).']
+]}); }catch(e){}
+</script>
+
 </body>
 </html>
