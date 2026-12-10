@@ -12358,9 +12358,10 @@ function __cal2(){
     if(CAL_SEL&&CAL_SEL.slice(0,8)!==pref) CAL_SEL=null;
     if(!CAL_SEL&&tdy.slice(0,8)===pref&&events[tdy]) CAL_SEL=tdy;
     /* números do mês */
-    var tot=0, pago=0, apagar=0, venc=0, nVenc=0, nPag=0, cheios=0;
+    var tot=0, pago=0, apagar=0, venc=0, nVenc=0, nPag=0, cheios=0, LV=[];
     Object.keys(events).forEach(function(iso){ if(iso.slice(0,8)!==pref) return; var l=events[iso]; if(l.length>=LIM) cheios++;
-      l.forEach(function(e){ var v=num(e.valor), s=stDe(e.cls); tot+=v; nPag++; if(s==='pago') pago+=v; else { apagar+=v; if(s==='venc'){ venc+=v; nVenc++; } } }); });
+      l.forEach(function(e){ var v=num(e.valor), s=stDe(e.cls); tot+=v; nPag++; if(s==='pago') pago+=v; else { apagar+=v; if(s==='venc'){ venc+=v; nVenc++; LV.push({iso:iso,e:e}); } } }); });
+    LV.sort(function(a,b){ return a.iso<b.iso?-1:1; }); if(!nVenc) window.CAL_VENC=false;
     var h='<div class="c2">';
     h+='<div class="c2-top"><div class="c2-nav"><button class="c2-arw" onclick="calNav(-1)" aria-label="Mês anterior">‹</button><h2>'+MESES[m]+' <span>'+y+'</span></h2><button class="c2-arw" onclick="calNav(1)" aria-label="Próximo mês">›</button>'+(VE_PJ?'<button class="c2-hoje c2-pj" onclick="parent.dtAbrir(\''+y+'-'+pad2(m+1)+'\')" title="Abre Datas de pagamento: dias livres para colocar os PJ">📆 Dias livres para PJ</button>':'')+
       (tdy.slice(0,8)!==pref?'<button class="c2-hoje" onclick="calToday()">Voltar para hoje</button>':'')+'</div>'+
@@ -12369,8 +12370,14 @@ function __cal2(){
       '<div class="c2-k"><small>Total do mês</small><b>'+money(tot)+'</b><em>'+nPag+' pagamento'+(nPag!==1?'s':'')+'</em></div>'+
       '<div class="c2-k ok"><small>Já pago</small><b>'+money(pago)+'</b><em>'+(tot?Math.round(pago/tot*100):0)+'% do mês</em></div>'+
       '<div class="c2-k"><small>Falta pagar</small><b>'+money(apagar)+'</b><em>'+(q5?'5º dia útil: '+fmtD(q5).slice(0,5):'')+'</em></div>'+
-      '<div class="c2-k'+(nVenc?' bad':'')+'"><small>Vencido sem pagar</small><b>'+(nVenc?money(venc):'—')+'</b><em>'+(nVenc?nVenc+' pagamento'+(nVenc>1?'s':''):'nada vencido 👍')+'</em></div>'+
+      '<div class="c2-k'+(nVenc?' bad':'')+(window.CAL_VENC?' on':'')+'"'+(nVenc?' role="button" tabindex="0" onclick="window.CAL_VENC=!window.CAL_VENC;render()" onkeydown="if(event.key===\'Enter\'){window.CAL_VENC=!window.CAL_VENC;render()}" title="Ver o que está vencido"':'')+'><small>Vencido sem pagar</small><b>'+(nVenc?money(venc):'—')+'</b><em>'+(nVenc?nVenc+' pagamento'+(nVenc>1?'s':'')+' · '+(window.CAL_VENC?'fechar ▴':'ver quais ▾'):'nada vencido 👍')+'</em></div>'+
       '<div class="c2-k'+(cheios?' warn':'')+'"><small>Dias cheios</small><b>'+cheios+'</b><em>'+LIM+' ou mais no dia</em></div></div>';
+    /* lista do que está vencido: data, há quantos dias, o quê, empresa e valor; toque abre o dia */
+    if(window.CAL_VENC&&LV.length){
+      h+='<div class="c2-vl">'+LV.map(function(x){ var t=tipoDe(x.e.desc||x.e.label), n=Math.round((new Date(tdy+'T12:00:00')-new Date(x.iso+'T12:00:00'))/864e5);
+        return '<div class="c2-vli" role="button" tabindex="0" onclick="calSel(\''+x.iso+'\')" title="Abrir o dia"><span class="c2-vd"><b>'+fmtD(x.iso).slice(0,5)+'</b><small>'+SEM[new Date(x.iso+'T12:00:00').getDay()].slice(0,3)+'</small></span>'+
+          '<span class="c2-vt"><b><em class="k-'+t.k+'">'+esc(t.rot)+'</em> '+esc(t.nome||'')+'</b><small>'+(x.e.empresa?esc(x.e.empresa)+' · ':'')+'<i>venceu há '+n+' dia'+(n!==1?'s':'')+'</i></small></span><span class="c2-vv">'+(money(x.e.valor)||'—')+'</span></div>'; }).join('')+'</div>';
+    }
     h+='<div class="c2-grid">';
     ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].forEach(function(d,i){ h+='<div class="c2-dow'+(i===0||i===6?' fds':'')+'">'+d+'</div>'; });
     for(var i=0;i<firstDow;i++) h+='<div class="c2-cel vazio"></div>';
@@ -12426,7 +12433,7 @@ function __cal2(){
   };
   var st=document.createElement('style');
   st.textContent=
-  '.c2{--c-prox:#8ea3c7;--c-hoje:#ffb020;--c-venc:#ff5a5f;--c-pago:#3ddc84}'+
+  '.c2{--c-prox:#8ea3c7;--c-hoje:#ffb020;--c-venc:#ff3b30;--c-pago:#3ddc84}'+
   '.c2-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}'+
   '.c2-nav{display:flex;align-items:center;gap:10px}.c2-nav h2{margin:0;min-width:190px;text-align:center;font-size:22px;font-weight:800;letter-spacing:-.01em}.c2-nav h2 span{color:var(--mut);font-weight:500}'+
   '.c2-arw{width:36px;height:36px;border-radius:50%;border:1px solid var(--line2);background:var(--panel2);color:var(--txt);font-size:20px;line-height:1;cursor:pointer}.c2-arw:hover{border-color:var(--red)}'+
@@ -12434,21 +12441,21 @@ function __cal2(){
   '.c2-leg{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--mut)}.c2-leg span{display:inline-flex;align-items:center;gap:5px}.c2-leg i{width:9px;height:9px;border-radius:50%;display:inline-block}'+
   '.c2 i.s-prox,.c2-ev.s-prox i{background:var(--c-prox)}.c2 i.s-hoje,.c2-ev.s-hoje i{background:var(--c-hoje)}.c2 i.s-venc,.c2-ev.s-venc i{background:var(--c-venc)}.c2 i.s-pago,.c2-ev.s-pago i{background:var(--c-pago)}'+
   '.c2-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:16px}.c2-k{padding:12px 14px;border-radius:14px;background:var(--panel2);border:1px solid var(--line)}.c2-k small{display:block;font-size:11.5px;color:var(--mut)}.c2-k b{display:block;font-size:19px;font-weight:800;margin:3px 0 1px;white-space:nowrap}.c2-k em{font-style:normal;font-size:11.5px;color:var(--mut2)}'+
-  '.c2-k.ok b{color:var(--c-pago)}.c2-k.bad{border-color:rgba(255,90,95,.45);background:rgba(255,90,95,.07)}.c2-k.bad b{color:var(--c-venc)}.c2-k.warn b{color:var(--c-hoje)}'+
+  '.c2-k.ok b{color:var(--c-pago)}.c2-k.bad{cursor:pointer;border-color:rgba(255,59,48,.6);background:rgba(255,59,48,.12)}.c2-k.bad:hover,.c2-k.bad.on{border-color:#ff3b30;background:rgba(255,59,48,.18)}.c2-k.bad b{color:#ff3b30}.c2-k.bad em{color:#ff8a84}.c2-vl{display:flex;flex-direction:column;gap:2px;margin:-6px 0 16px;padding:6px;border-radius:12px;border:1px solid rgba(255,59,48,.5);background:rgba(255,59,48,.06)}.c2-vli{display:grid;grid-template-columns:54px 1fr auto;align-items:center;gap:10px;padding:7px 10px;border-radius:9px;cursor:pointer}.c2-vli:hover{background:rgba(255,255,255,.04)}.c2-vd{display:flex;flex-direction:column;line-height:1.15}.c2-vd b{font-size:14px}.c2-vd small,.c2-vt small{font-size:11px;color:var(--mut)}.c2-vt{display:flex;flex-direction:column;min-width:0}.c2-vt b{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.c2-vt em{font-style:normal;font-weight:800}.c2-vv{font-weight:800;white-space:nowrap;color:#ff3b30}.c2-vt small i{font-style:normal;color:var(--c-venc)}.c2-k.warn b{color:var(--c-hoje)}'+
   '.c2-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.c2-dow{text-align:center;font-size:11px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.06em;padding:2px 0 4px}.c2-dow.fds{color:var(--mut2)}'+
   '.c2-cel{height:124px;display:flex;flex-direction:column;gap:3px;padding:7px 7px 6px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.02);overflow:hidden;min-width:0}'+
   '.c2-cel.vazio{background:none;border-color:transparent}.c2-cel.fds{background:rgba(255,255,255,.008);border-style:dashed}.c2-cel.passado .c2-dn b{color:var(--mut2)}'+
   '.c2-cel.tem{cursor:pointer;transition:border-color .15s,transform .15s}.c2-cel.tem:hover{border-color:var(--line2);transform:translateY(-1px)}'+
-  '.c2-cel.hoje{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}.c2-cel.hoje .c2-dn b{background:var(--red);color:#fff;border-radius:999px;padding:0 7px}'+
+  '.c2-cel.hoje{border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.03)}.c2-cel.hoje .c2-dn b{color:#fff;background:rgba(255,255,255,.12);border-radius:999px;padding:0 7px}'+
   '.c2-cel.q5{background:rgba(255,176,32,.06)}.c2-cel.cheio{background:rgba(255,90,95,.06)}.c2-cel.sel{border-color:#9cc0ff;box-shadow:inset 0 0 0 1px #9cc0ff}'+
   '.c2-dn{display:flex;align-items:center;gap:5px;font-size:13px}.c2-dn b{font-weight:700}.c2-tag{font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:999px}.c2-tag.q5{background:rgba(255,176,32,.16);color:#ffc35a}.c2-tag.ch{background:rgba(255,90,95,.16);color:#ff8a8d;margin-left:auto}'+
   '.c2-ev{display:flex;align-items:center;gap:5px;font-size:11px;line-height:1.25;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.04);min-width:0}.c2-ev i{flex:none;width:6px;height:6px;border-radius:50%}'+
-  '.c2-ev span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#d5d8e0}.c2-ev b{font-weight:700;color:var(--txt)}.c2-ev.s-pago span{color:var(--mut)}.c2-ev.s-pago b{color:var(--mut)}.c2-ev.s-venc{background:rgba(255,90,95,.1)}.c2-ev.s-hoje{background:rgba(255,176,32,.1)}'+
+  '.c2-ev span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#d5d8e0}.c2-ev b{font-weight:700;color:var(--txt)}.c2-ev.s-pago span{color:var(--mut)}.c2-ev.s-pago b{color:var(--mut)}.c2-ev.s-venc{background:rgba(255,59,48,.14)}.c2-ev.s-venc span,.c2-ev.s-venc b{color:#ff8a84}.c2-ev.s-hoje{background:rgba(255,176,32,.1)}'+
   '.c2-mais{font-size:10.5px;color:#9cc0ff;padding-left:6px}.c2-tot{margin-top:auto;font-size:11px;font-weight:700;color:var(--mut);text-align:right;font-variant-numeric:tabular-nums}'+
   '.c2-det{margin-top:16px;border-radius:16px;border:1px solid rgba(156,192,255,.35);background:var(--panel2);overflow:hidden}.c2-dh{display:flex;align-items:center;gap:14px;padding:14px 16px;border-bottom:1px solid var(--line)}.c2-dh small{color:var(--mut);font-size:12px}.c2-dh h3{margin:0;font-size:18px}'+
   '.c2-dr{margin-left:auto;text-align:right}.c2-dr b{display:block;font-size:18px}.c2-dr small{font-size:12px}.c2-x{border:0;background:none;color:var(--mut);font-size:16px;cursor:pointer;padding:4px 6px}'+
   '.c2-lista{display:flex;flex-direction:column}.c2-li{display:grid;grid-template-columns:110px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 16px;border-top:1px solid var(--line)}.c2-li:first-child{border-top:0}'+
-  '.c2-st{font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;text-align:center}.c2-li.s-prox .c2-st{background:rgba(142,163,199,.14);color:#b6c4dd}.c2-li.s-hoje .c2-st{background:rgba(255,176,32,.15);color:#ffc35a}.c2-li.s-venc .c2-st{background:rgba(255,90,95,.15);color:#ff8a8d}.c2-li.s-pago .c2-st{background:rgba(61,220,132,.13);color:#7ff0b0}'+
+  '.c2-st{font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;text-align:center}.c2-li.s-prox .c2-st{background:rgba(142,163,199,.14);color:#b6c4dd}.c2-li.s-hoje .c2-st{background:rgba(255,176,32,.15);color:#ffc35a}.c2-li.s-venc .c2-st{background:rgba(255,59,48,.18);color:#ff6b62}.c2-li.s-pago .c2-st{background:rgba(61,220,132,.13);color:#7ff0b0}'+
   '.c2-lt b{display:block;font-size:14px;font-weight:600}.c2-lt em{font-style:normal;font-size:11px;font-weight:700;padding:1px 7px;border-radius:5px;margin-right:7px;background:rgba(255,255,255,.07);color:var(--mut)}'+
   '.c2-lt em.k-fer{background:rgba(45,212,191,.13);color:#5eead4}.c2-lt em.k-resc{background:rgba(255,90,95,.12);color:#ff9a9d}.c2-lt em.k-nf{background:rgba(79,140,255,.14);color:#9cc0ff}.c2-lt em.k-custo{background:rgba(162,89,255,.14);color:#c9a6ff}'+
   '.c2-lt small{display:block;font-size:12px;color:var(--mut);margin-top:2px}.c2-calc{display:flex;flex-wrap:wrap;gap:10px;font-size:11.5px;color:var(--mut);margin-top:3px}.c2-lv{font-weight:800;font-size:14.5px;white-space:nowrap;font-variant-numeric:tabular-nums}.c2-li.s-pago .c2-lv{color:var(--mut)}'+
@@ -14886,21 +14893,28 @@ function ferVencimento(inicio){
   for(var g=0;g<10&&(d.getDay()===0||d.getDay()===6||ferFeriados(d.getFullYear())[isoLoc(d)]);g++) d.setDate(d.getDate()-1);
   return isoLoc(d);
 }
-/* férias ainda não pagas que ficaram com a regra antiga (2 dias úteis): oferece corrigir uma vez */
+/* Ajuste único (10/12/2026) para a regra nova: todas as férias ainda não pagas e com gozo a partir de hoje.
+   Ficam como estão: Eduardo e Richard (já mandados ao Financeiro com a data antiga), as já pagas e as travadas.
+   Roda uma vez só (marca no navegador); depois disso, a regra vale ao lançar ou mudar o início. */
 var _ferVencChecado=false;
 function ferCorrigirVencimentos(){
   if(_ferVencChecado) return; _ferVencChecado=true;
-  var hj=isoLoc(new Date()), l=(STORE.ferias||[]).filter(function(r){
-    if(!r.inicio||!r.vencimento||r.bloqueado===true||isYes(r.pasta)||r.financeiro) return false;
+  try{ if(localStorage.getItem('fer-venc-regra-2d')==='1') return; }catch(e){}
+  var hj=isoLoc(new Date()), mant=/^(EDUARDO|RICHARD)\b/i;
+  var nm=function(r){ return String(r.colaborador||'').normalize('NFD').replace(/[̀-ͯ]/g,'').trim(); };
+  var l=(STORE.ferias||[]).filter(function(r){
+    if(!r.inicio||r.bloqueado===true||isYes(r.pasta)) return false;
     if(String(r.inicio).slice(0,10)<hj) return false;
-    var nv=ferVencimento(r.inicio); return nv&&String(r.vencimento).slice(0,10)===subBusinessDays(r.inicio,2)&&nv!==String(r.vencimento).slice(0,10);
+    if(mant.test(nm(r))) return false;
+    var nv=ferVencimento(r.inicio); return nv&&nv!==String(r.vencimento||'').slice(0,10);
   });
-  if(!l.length) return;
-  var txt=l.map(function(r){ return '• '+(r.colaborador||'—')+' · gozo '+fmtD(r.inicio)+': '+fmtD(r.vencimento)+' → '+fmtD(ferVencimento(r.inicio)); }).join('\n');
-  if(!confirm('Regra do pagamento de férias atualizada: 2 dias antes do início (fim de semana ou feriado → dia útil anterior).\n\n'+l.length+' férias ainda não pagas estão com a data antiga:\n\n'+txt+'\n\nCorrigir agora?')) return;
+  var feito=function(){ try{ localStorage.setItem('fer-venc-regra-2d','1'); }catch(e){} };
+  if(!l.length){ feito(); return; }
+  var txt=l.map(function(r){ return '• '+(r.colaborador||'—')+' · gozo '+fmtD(r.inicio)+': '+(r.vencimento?fmtD(r.vencimento):'sem data')+' → '+fmtD(ferVencimento(r.inicio)); }).join('\n');
+  if(!confirm('Pagamento de férias: 2 dias antes do início (fim de semana ou feriado → dia útil anterior).\n\nVou ajustar '+l.length+' férias ainda não pagas. Eduardo e Richard ficam com a data que já foi ao Financeiro.\n\n'+txt+'\n\nAjustar agora?')) return;
   l.forEach(function(r){ var o=r.vencimento; r.vencimento=ferVencimento(r.inicio); try{ logEdit('ferias',r,'vencimento',o,r.vencimento); }catch(e){} persist('ferias',r); });
-  saveLocal(); try{ render(); }catch(e){}
-  try{ showWarn('Datas de pagamento corrigidas em '+l.length+' férias.'); }catch(e){}
+  saveLocal(); feito(); try{ render(); }catch(e){}
+  try{ showWarn('Datas de pagamento ajustadas em '+l.length+' férias.'); }catch(e){}
 }
 function subBusinessDays(iso,n){
   if(!iso)return ''; var d=dLoc(iso); if(isNaN(d.getTime()))return '';
@@ -41303,11 +41317,11 @@ var CLM_FECH={};
 function clmFechCor(c){ if(!c) return '#e5484d'; if(/^#/.test(c)) return c; try{ if(DT_CORES[c]) return DT_CORES[c][0]; }catch(e){} return '#e5484d'; }
 function clmFechCss(w){ try{ var d=w.document, st=d.getElementById('clmFechCss'); if(!st){ st=d.createElement('style'); st.id='clmFechCss'; d.head.appendChild(st); }
   var cores={}; Object.keys(CLM_FECH).forEach(function(k){ var c=clmFechCor(CLM_FECH[k]&&CLM_FECH[k].c); cores[String(c).replace(/[^0-9a-f]/gi,'')]=c; });
-  var t=Object.keys(cores).map(function(k){ var c=cores[k]; return '.c2-cel:has(.fc-'+k+'){background:'+c+'40!important;border:2px solid '+c+'!important;box-shadow:inset 0 0 0 1px '+c+'66,0 0 14px '+c+'33}'; }).join('');
+  var t=Object.keys(cores).map(function(k){ var c=cores[k]; return '.c2-cel:has(.fc-'+k+'){background:'+c+'0d!important;border:1px dashed '+c+'59!important;box-shadow:none!important}'; }).join('');
   if(st.textContent!==t) st.textContent=t; }catch(e){} }
 function clmFechLer(){ return kvLer('datas-pagamento',null).then(function(v){ CLM_FECH=(v&&v.fechados)||{}; return CLM_FECH; },function(){ return CLM_FECH; }); }
 function clmFechTag(d,P){ var f=CLM_FECH[d]||CLM_FECH[String(d)]; if(!f) return ''; var c=clmFechCor(f.c);
-  return '<span class="c2-tag fech fc-'+String(c).replace(/[^0-9a-f]/gi,'')+'" style="background:'+c+';color:#fff;border:1px solid '+c+'" title="Dia fechado: '+P.esc(f.m||'')+' · não encaixar pagamentos">🔒 '+P.esc(f.m||'Data fechada')+'</span>'; }
+  return '<span class="c2-tag fech fc-'+String(c).replace(/[^0-9a-f]/gi,'')+'" style="background:'+c+'1f;color:'+c+';border:0" title="Dia fechado: '+P.esc(f.m||'')+' · não encaixar pagamentos">🔒 '+P.esc(f.m||'Data fechada')+'</span>'; }
 function clmCarregar(){ return kvLer('cal-lembretes',null).then(function(v){ CLM.lista=(v&&v.length)?v:CLM_PADRAO.slice(); return CLM.lista; },function(){ CLM.lista=CLM_PADRAO.slice(); return CLM.lista; }); }
 /* feriados com nome: nacionais + bancários + locais DF/SP */
 function feriadosNomes(y){
@@ -41367,7 +41381,7 @@ function clmInstalar(w){
     var st=w.document.createElement('style');
     st.textContent='.c2-cel.q5{border:2px solid #ffb020!important;background:rgba(255,176,32,.13)!important}.c2-tag.q5{font-size:10px!important;padding:2px 7px!important;background:#ffb020!important;color:#1a1200!important;white-space:nowrap}'+
       '.c2-dn{flex-wrap:wrap}.c2-tag.fer{font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:999px;background:rgba(162,89,255,.18);color:#d4b8ff;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'+
-      '.c2-tag.fech{order:9;flex:1 0 100%;box-sizing:border-box;display:block;margin-top:4px;font-size:12.5px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;padding:5px 9px;border-radius:8px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 1px rgba(0,0,0,.35)}'+
+      '.c2-tag.fech{order:9;flex:1 0 100%;box-sizing:border-box;display:block;margin-top:4px;font-size:11px;font-weight:700;letter-spacing:0;text-transform:none;padding:3px 8px;border-radius:7px;filter:brightness(1.25);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 1px rgba(0,0,0,.35)}'+
       '.c2-cel:has(.c2-tag.fer){background:rgba(162,89,255,.07)}.c2-ev.k-outro b{color:#ffd27a}';
     w.document.head.appendChild(st);
     if(typeof w.TAB!=='undefined'&&w.TAB==='calendario'&&typeof w.render==='function') w.render();
