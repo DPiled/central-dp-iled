@@ -14729,6 +14729,7 @@ function sbPullSilent(cb){
     for(var k in tmp){ STORE[k]=tmp[k]; }
     try{ normalizeData(); }catch(e){}
     saveLocal(); if(cb)cb(true);
+    setTimeout(function(){ try{ ferCorrigirVencimentos(); }catch(e){} },800);
   }
 }
 function finishPull(tmp){
@@ -14872,6 +14873,35 @@ function today(){ return isoLoc(new Date()); }
 function daysBetween(a,b){ if(!a||!b)return null; var d1=new Date(a),d2=new Date(b); return Math.round((d2-d1)/86400000); }
 function addMonths(iso,m){ if(!iso)return ''; var d=dLoc(iso); if(isNaN(d.getTime()))return ''; d.setMonth(d.getMonth()+m); return isoLoc(d); }
 function addDays(iso,n){ if(!iso)return ''; var d=dLoc(iso); if(isNaN(d.getTime()))return ''; d.setDate(d.getDate()+n); return isoLoc(d); }
+/* Férias (art. 145 CLT): pagar 2 dias corridos antes do início do gozo.
+   Se cair em sábado, domingo ou feriado nacional, paga no dia útil anterior. */
+var _FERN={};
+function ferFeriados(y){ if(_FERN[y]) return _FERN[y];
+  var a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mes=Math.floor((h+l-7*m+114)/31),dia=((h+l-7*m+114)%31)+1;
+  var o={}; ['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25'].forEach(function(x){ o[y+'-'+x]=1; });
+  var p=new Date(y,mes-1,dia,12); p.setDate(p.getDate()-2); o[isoLoc(p)]=1; return (_FERN[y]=o); }
+function ferVencimento(inicio){
+  if(!inicio) return ''; var d=dLoc(inicio); if(isNaN(d.getTime())) return '';
+  d.setDate(d.getDate()-2);
+  for(var g=0;g<10&&(d.getDay()===0||d.getDay()===6||ferFeriados(d.getFullYear())[isoLoc(d)]);g++) d.setDate(d.getDate()-1);
+  return isoLoc(d);
+}
+/* férias ainda não pagas que ficaram com a regra antiga (2 dias úteis): oferece corrigir uma vez */
+var _ferVencChecado=false;
+function ferCorrigirVencimentos(){
+  if(_ferVencChecado) return; _ferVencChecado=true;
+  var hj=isoLoc(new Date()), l=(STORE.ferias||[]).filter(function(r){
+    if(!r.inicio||!r.vencimento||r.bloqueado===true||isYes(r.pasta)||r.financeiro) return false;
+    if(String(r.inicio).slice(0,10)<hj) return false;
+    var nv=ferVencimento(r.inicio); return nv&&String(r.vencimento).slice(0,10)===subBusinessDays(r.inicio,2)&&nv!==String(r.vencimento).slice(0,10);
+  });
+  if(!l.length) return;
+  var txt=l.map(function(r){ return '• '+(r.colaborador||'—')+' · gozo '+fmtD(r.inicio)+': '+fmtD(r.vencimento)+' → '+fmtD(ferVencimento(r.inicio)); }).join('\n');
+  if(!confirm('Regra do pagamento de férias atualizada: 2 dias antes do início (fim de semana ou feriado → dia útil anterior).\n\n'+l.length+' férias ainda não pagas estão com a data antiga:\n\n'+txt+'\n\nCorrigir agora?')) return;
+  l.forEach(function(r){ var o=r.vencimento; r.vencimento=ferVencimento(r.inicio); try{ logEdit('ferias',r,'vencimento',o,r.vencimento); }catch(e){} persist('ferias',r); });
+  saveLocal(); try{ render(); }catch(e){}
+  try{ showWarn('Datas de pagamento corrigidas em '+l.length+' férias.'); }catch(e){}
+}
 function subBusinessDays(iso,n){
   if(!iso)return ''; var d=dLoc(iso); if(isNaN(d.getTime()))return '';
   var left=n;
@@ -18669,7 +18699,7 @@ function upd(t,id,key,val){
     var nd=parseInt(r.dias,10);
     if(r.inicio && nd>0){ r.fim = addDays(r.inicio, nd-1); }
   }
-  if(t==='ferias'&&key==='inicio'){ var vb=subBusinessDays(r.inicio,2); if(vb)r.vencimento=vb; }
+  if(t==='ferias'&&key==='inicio'){ var vb=ferVencimento(r.inicio); if(vb)r.vencimento=vb; }
   if(t==='rescisoes'&&key==='desligamento'){ var vr=addDays(r.desligamento,10); if(vr)r.vencimento=vr; }
   var _pixAuto=false;
   if(t==='freelancers'&&key==='pix'&&(_oldVal||'')!==(val||'')){ r.pix_msg_em=null; pixLimparResposta(id,{pix_conf_em:null}); _pixAuto=!!val&&pixAutoOn()&&!window._pixSkipAuto; }
