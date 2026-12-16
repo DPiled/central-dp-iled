@@ -15258,6 +15258,13 @@ function pdfTabela(t){
     var r=find(t,id); if(r) rows.push(r);
   }
   var total=0; rows.forEach(function(r){ total+=pdfRowValor(t,r); });
+  if(t==='ferias'){
+    var wf=window.open('','_blank');
+    if(!wf){ alert('Seu navegador bloqueou a nova aba — permita pop-ups para este site e tente de novo.'); return; }
+    wf.document.open(); wf.document.write(pdfFerias(rows)); wf.document.close();
+    setTimeout(function(){ try{ wf.focus(); wf.print(); }catch(e){} },300);
+    return;
+  }
 
   var h='<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>'+esc(TITLES[t][0])+' - DP ILED</title><style>'+
     'body{font-family:Arial,Helvetica,sans-serif;color:#111;padding:26px;font-size:11.5px}'+
@@ -16528,7 +16535,7 @@ function andLegenda(t){
 }
 (function(){
   var _render=render;
-  render=function(){ var x=_render.apply(this,arguments); try{ ['ferias','rescisoes','custos'].forEach(andAplicar); }catch(e){} return x; };
+  render=function(){ var x=_render.apply(this,arguments); try{ ['ferias','rescisoes','custos'].forEach(andAplicar); if(TAB==='ferias') filterFerias(); }catch(e){} return x; };
 })();
 
 /* ================= v31 · FÉRIAS: MESMAS INFORMAÇÕES, TELA LIMPA =================
@@ -16567,14 +16574,86 @@ function ferPainel(){
   h+='</div></div></div>';
   return h;
 }
+/* ================= v161 · FÉRIAS SEPARADAS POR EMPRESA =================
+   Filtro de empresa junto de De/Até/Colaborador. O filtro fica guardado em FER_F: continua valendo ao trocar
+   a situação, editar ou marcar uma linha. Contagem, total, chips e PDF seguem o filtro. */
+var FER_F={emp:'',de:'',ate:'',nm:''};
+function ferEmpChave(n){
+  var k=normChave(n||'');
+  if(!k) return '(SEM EMPRESA)';
+  if(/^ILED( BRASILIA| BSB| DF)?$/.test(k)) return 'ILED BRASILIA';
+  if(/^ILED (SP|SAO PAULO)/.test(k)) return 'ILED SAO PAULO';
+  if(/^NEW/.test(k)) return 'NEW ILED';
+  if(/^RED/.test(k)) return 'RED PRODUCOES';
+  if(/^X ?LED/.test(k)) return 'X LED PRODUCOES';
+  return k;
+}
+/* empresas que têm férias lançadas, na ordem do Cadastro geral */
+function ferEmpresas(rows){
+  var g={}, ks=[];
+  rows.forEach(function(r){ var k=ferEmpChave(r.empresa); if(!g[k]){ g[k]={k:k,nome:r.empresa||'Sem empresa',rows:[]}; ks.push(k); } g[k].rows.push(r); });
+  var ord=cgEmpresas(['ILED BRASILIA','ILED SÃO PAULO','NEW ILED','RED PRODUCOES','X-LED PRODUCOES','MT PRODUCOES']).map(ferEmpChave);
+  var pos=function(k){ var i=ord.indexOf(k); return k==='(SEM EMPRESA)'?999:(i<0?500:i); };
+  return ks.sort(function(a,b){ return pos(a)-pos(b)||a.localeCompare(b); }).map(function(k){ return g[k]; });
+}
+function ferEmpOpcoes(){
+  var l=ferEmpresas(STORE.ferias);
+  if(FER_F.emp&&!l.some(function(e){ return e.k===FER_F.emp; })) FER_F.emp='';
+  return '<option value="">Todas as empresas</option>'+l.map(function(e){ return '<option value="'+esc(e.k)+'"'+(e.k===FER_F.emp?' selected':'')+'>'+esc(e.nome)+' ('+e.rows.length+')</option>'; }).join('');
+}
+function ferPassa(r){
+  var ini=(''+(r.inicio||'')).slice(0,10);
+  if(FER_F.emp&&ferEmpChave(r.empresa)!==FER_F.emp) return false;
+  if(FER_F.nm&&(''+(r.colaborador||'')).toLowerCase().indexOf(FER_F.nm.toLowerCase())<0) return false;
+  if(FER_F.de&&(!ini||ini<FER_F.de)) return false;
+  if(FER_F.ate&&(!ini||ini>FER_F.ate)) return false;
+  return true;
+}
+function ferFiltradas(){ return STORE.ferias.filter(ferPassa); }
+function ferContTxt(){
+  var l=ferFiltradas(), s=AND_FILTRO.ferias; if(s) l=l.filter(function(r){ return andInfo('ferias',r).etapa===s; });
+  return l.length+' lançamento'+(l.length===1?'':'s')+' · '+money(sum(l,'valor'))+' no total';
+}
+/* PDF no padrão ILED: um bloco por empresa, com subtotal, e o total geral no fim */
+function pdfFerias(rows){
+  var logo=''; try{ logo=(window.parent.document.getElementById('logoSrc')||{}).textContent||''; }catch(e){}
+  var grupos=ferEmpresas(rows), pl=function(n,a,b){ return n+' '+(n===1?a:b); };
+  var tot=function(l){ var o={t:0,pg:0,ab:0,sv:0}; l.forEach(function(r){ var v=num(r.valor)||0; o.t+=v; if(isYes(r.pasta)) o.pg+=v; else o.ab+=v; if(!v) o.sv++; }); return o; };
+  var T=tot(rows), filtro=[grupos.length===1?grupos[0].nome:'Todas as empresas'];
+  if(FER_F.de||FER_F.ate) filtro.push('início do gozo '+(FER_F.de?'de '+fmtD(FER_F.de)+' ':'')+(FER_F.ate?'até '+fmtD(FER_F.ate):'em diante'));
+  if(AND_FILTRO.ferias) filtro.push('situação: '+AND_ETAPAS[AND_FILTRO.ferias].filtro);
+  if(FER_F.nm) filtro.push('busca: '+FER_F.nm);
+  var h='<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Controle de Férias'+(grupos.length===1?' - '+esc(grupos[0].nome):' por empresa')+' - DP ILED</title><style>'+
+    '@page{size:A4;margin:10mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#111;font-size:10.5px}'+
+    '.top{background:#0d0d0f;color:#fff;display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:4px solid #e10600}.top img{height:36px}.top h1{margin:0;font-size:17px}.top p{margin:4px 0 0;color:#bbb;font-size:10.5px}'+
+    '.emp{margin-top:16px}.emp h2{font-size:13px;margin:0 0 6px;padding-left:8px;border-left:4px solid #e10600;break-after:avoid}.emp h2 small{font-weight:400;color:#666;font-size:10.5px;margin-left:6px}'+
+    'table{border-collapse:collapse;width:100%;table-layout:fixed}th{background:#0d0d0f;color:#fff;text-align:left;padding:6px 7px;font-size:9.5px}td{padding:6px 7px;border-bottom:1px solid #e3e3e8;vertical-align:top}tr{break-inside:avoid}.n{text-align:right;white-space:nowrap}'+
+    '.st td{font-weight:700;border-top:2px solid #0d0d0f;border-bottom:0;background:#f4f4f6}'+
+    '.tot{margin-top:18px;border:2px solid #e10600;border-radius:8px;padding:10px 16px;display:flex;justify-content:space-between;align-items:center;gap:16px;break-inside:avoid}.tot small{display:block;font-size:9.5px;color:#666;text-transform:uppercase;margin-bottom:2px}.tot b{font-size:13px}.tot .g b{font-size:19px}'+
+    '.av{margin-top:8px;font-size:10px;color:#8a5a00}</style></head><body>'+
+    '<div class="top">'+(logo?'<img src="'+logo.trim()+'" alt="ILED">':'')+'<div><h1>Controle de Férias</h1><p>'+esc(filtro.join(' · '))+' · emitido em '+fmtD(today())+'</p></div></div>';
+  if(!rows.length) h+='<p style="padding:20px">Nenhum lançamento encontrado com o filtro atual.</p>';
+  grupos.forEach(function(g){
+    var o=tot(g.rows);
+    h+='<div class="emp"><h2>'+esc(g.nome)+'<small>'+pl(g.rows.length,'lançamento','lançamentos')+'</small></h2><table><colgroup><col style="width:31%"><col style="width:23%"><col style="width:7%"><col style="width:13%"><col style="width:12%"><col style="width:14%"></colgroup>'+
+      '<thead><tr><th>Colaborador</th><th>Período</th><th class="n">Dias</th><th>Pagar até</th><th>Situação</th><th class="n">Valor</th></tr></thead><tbody>'+
+      g.rows.map(function(r){ var e=andInfo('ferias',r).etapa, sit={fin:'A entregar ao financeiro',pag:'Aguardando pagamento',con:'Pago',ok:'Concluído'}[e];
+        return '<tr><td><b>'+esc(r.colaborador||'—')+'</b></td><td>'+(r.inicio?fmtD(r.inicio)+' a '+(r.fim?fmtD(r.fim):'—'):'—')+'</td><td class="n">'+esc(r.dias||'—')+'</td><td>'+(r.vencimento?fmtD(r.vencimento):'—')+'</td><td>'+sit+'</td><td class="n">'+(num(r.valor)?money(r.valor):'sem valor')+'</td></tr>'; }).join('')+
+      '<tr class="st"><td colspan="5">Subtotal '+esc(g.nome)+'</td><td class="n">'+money(o.t)+'</td></tr></tbody></table></div>';
+  });
+  if(rows.length) h+='<div class="tot"><div><small>Já pago</small><b>'+money(T.pg)+'</b></div><div><small>Em aberto</small><b>'+money(T.ab)+'</b></div><div class="g n"><small>'+(grupos.length>1?'Total geral · '+grupos.length+' empresas · ':'Total · ')+pl(rows.length,'lançamento','lançamentos')+'</small><b>'+money(T.t)+'</b></div></div>'+
+    (T.sv?'<div class="av">⚠ '+pl(T.sv,'lançamento ainda sem valor','lançamentos ainda sem valor')+' — não '+(T.sv===1?'entra':'entram')+' na soma.</div>':'');
+  return h+'</body></html>';
+}
 function viewFerias(){
-  var rows=STORE.ferias, total=sum(rows,'valor');
+  var rows=STORE.ferias;
   var h=ferPainel()+resumoCard('ferias');
-  h+='<div class="card fer-card"><div class="fer-top"><div><div class="section-title">Controle de férias</div><div class="muted" style="font-size:12px">'+rows.length+' lançamentos · '+money(total)+' no total</div></div>'+
-     '<div class="fer-filtros"><label class="fl">De'+dateTrio('ferFrom','',"filterFerias()")+'</label><label class="fl">Até'+dateTrio('ferTo','',"filterFerias()")+'</label>'+
-     '<input id="ferName" placeholder="🔎 Colaborador" oninput="filterFerias()"><button class="btn ghost sm" onclick="limparFerFiltro()">Limpar</button>'+
+  h+='<div class="card fer-card"><div class="fer-top"><div><div class="section-title">Controle de férias</div><div class="muted" style="font-size:12px" id="ferCont">'+ferContTxt()+'</div></div>'+
+     '<div class="fer-filtros" oninput="filterFerias()"><label class="fl">Empresa<select id="ferEmp">'+ferEmpOpcoes()+'</select></label>'+
+     '<label class="fl">De'+dateTrio('ferFrom',FER_F.de,"filterFerias()")+'</label><label class="fl">Até'+dateTrio('ferTo',FER_F.ate,"filterFerias()")+'</label>'+
+     '<input id="ferName" placeholder="🔎 Colaborador" value="'+esc(FER_F.nm)+'"><button class="btn ghost sm" onclick="limparFerFiltro()">Limpar</button>'+
      '<button class="btn" onclick="ferAdicionar()">+ Adicionar</button>'+
-     '<details class="fer-mais"><summary class="btn ghost sm">Mais ▾</summary><div class="fer-menu"><button onclick="pdfTabela(\'ferias\')">⬇ Baixar PDF (respeita o filtro)</button></div></details></div></div>';
+     '<details class="fer-mais"><summary class="btn ghost sm">Mais ▾</summary><div class="fer-menu"><button onclick="pdfTabela(\'ferias\')">⬇ Baixar PDF por empresa (respeita o filtro)</button></div></details></div></div>';
   sortRows('ferias');
   var th=function(k,t){ return '<th class="srt" onclick="toggleSort(\'ferias\',\''+k+'\')">'+t+sortArrow('ferias',k)+'</th>'; };
   h+=andFiltros('ferias')+'<div class="tablewrap"><table id="tbl_ferias" data-colkey="tbl_ferias_v31" class="fer-t"><thead><tr>'+th('empresa','Empresa')+th('colaborador','Colaborador')+th('inicio','Período')+th('valor','Valor')+th('vencimento','Pagamento')+
@@ -18640,25 +18719,30 @@ function filterTable(inp,t){
   for(var i=0;i<tb.length;i++){ tb[i].style.display = tb[i].textContent.toLowerCase().indexOf(q)>=0?'':'none'; }
 }
 function filterFerias(){
-  var from=dtReadISO('ferFrom')||'';
-  var to=dtReadISO('ferTo')||'';
-  var nm=((document.getElementById('ferName')||{}).value||'').toLowerCase();
-  var rows=STORE.ferias;
-  var trs=document.querySelectorAll('#tbl_ferias tbody tr');
-  for(var i=0;i<trs.length;i++){
-    var id=trs[i].getAttribute('data-id');
-    var r=find('ferias',id); if(!r){ continue; }
-    var show=true;
-    if(nm && (''+(r.colaborador||'')).toLowerCase().indexOf(nm)<0) show=false;
-    var ini=(''+(r.inicio||'')).slice(0,10);
-    if(from && (!ini||ini<from)) show=false;
-    if(to && (!ini||ini>to)) show=false;
-    trs[i].style.display = show?'':'none';
+  if(!document.getElementById('tbl_ferias')) return;
+  FER_F={emp:(document.getElementById('ferEmp')||{}).value||'',de:dtReadISO('ferFrom')||'',ate:dtReadISO('ferTo')||'',nm:((document.getElementById('ferName')||{}).value||'').trim()};
+  var tb=document.querySelector('#tbl_ferias tbody'), vis=0;
+  tb.querySelectorAll('tr[data-id]').forEach(function(tr){
+    var id=tr.getAttribute('data-id'), r=find('ferias',id); if(!r) return;
+    var show=FER_EDIT===id||ferPassa(r);   // a linha em edição não some enquanto é preenchida
+    tr.style.display=show?'':'none';
+    if(show&&!tr.classList.contains('and-oculta')) vis++;
+  });
+  var vz=tb.querySelector('tr.fer-vazio'); if(vz) vz.remove();
+  if(!vis&&STORE.ferias.length&&!tb.querySelector('tr.and-vazio')){
+    vz=document.createElement('tr'); vz.className='fer-vazio';
+    vz.innerHTML='<td colspan="7" class="muted" style="text-align:center;padding:22px">Nenhuma férias com esse filtro.</td>';
+    tb.appendChild(vz);
   }
+  var c=document.getElementById('ferCont'); if(c) c.textContent=ferContTxt();
+  /* chips da situação contam só o que está no filtro */
+  var l=ferFiltradas(), n={fin:0,pag:0,con:0,ok:0}; l.forEach(function(r){ n[andInfo('ferias',r).etapa]++; });
+  var q=[l.length,n.fin,n.pag,n.con,n.ok];
+  document.querySelectorAll('.fer-card .and-fs .and-f').forEach(function(b,i){ var sp=b.querySelector('span:last-child'); if(sp) sp.textContent=q[i]; b.classList.toggle('zero',!q[i]); });
 }
 function limparFerFiltro(){
   dtClear('ferFrom'); dtClear('ferTo');
-  var nmEl=document.getElementById('ferName'); if(nmEl)nmEl.value='';
+  ['ferName','ferEmp'].forEach(function(i){ var e=document.getElementById(i); if(e) e.value=''; });
   filterFerias();
 }
 function filterFolha(){
@@ -43813,6 +43897,12 @@ function recFaltaAssinar(n){
 })();
 try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v160'; })) NOVIDADES.unshift({v:'v160',gestora:true,data:'15/12/2026',itens:[
   ['🧾','Recibo na tela até voltar assinado','Mesmo com o pagamento liberado, a pessoa continua em Recibo para assinar até você tocar em ✅ Recibo recebido.']
+]}); }catch(e){}
+</script>
+
+<script>
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v161'; })) NOVIDADES.unshift({v:'v161',gestora:true,data:'16/12/2026',itens:[
+  ['🌴','Férias separadas por empresa','Painel DP → Férias: filtro de empresa junto com as datas e o nome. O PDF (Mais ▾) sai com um bloco por empresa, subtotal de cada uma e total geral.']
 ]}); }catch(e){}
 </script>
 
