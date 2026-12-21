@@ -4634,7 +4634,7 @@ function reciboGerar(){
     .then(function(){
       reciboFechar();
       if(r.notaId&&nmNota(r.notaId)){ var n=nmNota(r.notaId);
-        return nmGravar(r.notaId,{status:'enviada',data_envio:hoje(),valor:r.liquido||n.valor}).then(function(){ NM.abrindo=null; NM.lembrete=[r.notaId]; aviso('Recibo '+r.num+' gerado. Pagamento liberado: mande o lembrete ao financeiro.'); desenharNotasMes(); }); }
+        return nmGravar(r.notaId,{status:'enviada',data_envio:hoje(),valor:r.liquido?Math.round((r.liquido+(nmDesct(n)?nmDesct(n).v:0))*100)/100:n.valor}).then(function(){ NM.abrindo=null; NM.lembrete=[r.notaId]; aviso('Recibo '+r.num+' gerado. Pagamento liberado: mande o lembrete ao financeiro.'); desenharNotasMes(); }); }
       aviso('Recibo '+r.num+' gerado e registrado.');
     }).catch(function(){ aviso('O recibo foi gerado, mas não consegui registrar no sistema. Tente de novo.',true); });
 }
@@ -4711,6 +4711,7 @@ function nmReciboDaNotaAbrir(id){
   var venc=nmVencCerto(n)||hoje(), pz=new Date(venc+'T12:00:00'); pz.setDate(pz.getDate()+7);
   reciboAbrir({tipo:'pj',notaId:id,nome:p.nome,doc:p.doc,resp:c.nome||p.nome,cpf:c.cpf||'',contratante:{nome:t.nome,cnpj:t.cnpj},
     servico:nmDescCompleta(n),periodo:nmPeriodoTxt(n)||nomeMes((''+n.mes_referencia).slice(0,7)),valor:nmZerada(n)?0:(parseFloat(n.valor)||(nmEsperado(n)||{}).v||0),
+    retencao:nmDesct(n)?nmDesct(n).v:0,retDesc:nmDesct(n)?(nmDescMot(nmDesct(n))+(nmDesct(n).rec?' · '+nmDesct(n).rec:'')):'',
     pix:dp.pix||dp.banco,pixFonte:dp.fonte,dataPag:venc,prazoNF:isoLocal(pz),obs:(n.obs||'')});
 }
 // registrar a NF que chegou depois do recibo
@@ -4743,7 +4744,7 @@ function recEnviarAss(k){
   var l=recLista(), r=l[k]; if(!r) return; recAcertar(r);
   var pr=(''+(r.resp||r.nome||'')).trim().split(/\s+/)[0]||''; pr=pr.charAt(0)+pr.slice(1).toLowerCase();
   var br=function(i){ return i?(''+i).slice(0,10).split('-').reverse().join('/'):''; };
-  var msg=msgMontar('recibo_assinatura',{primeiro_nome:pr,numero:r.num||'',valor:moedaBR(r.liquido),periodo:r.periodo||r.servico||'—',servico:r.servico||'—',data_pagamento:br(r.dataPag),regra_pagamento:r.vencCad?NF_REGRA_WA:'',empresa:(r.contratante||{}).nome||''});
+  var msg=msgMontar('recibo_assinatura',{primeiro_nome:pr,numero:r.num||'',valor:moedaBR(r.liquido),periodo:r.periodo||r.servico||'—',servico:r.servico||'—',data_pagamento:br(r.dataPag),regra_pagamento:r.vencCad?nfRegraWa():'',empresa:(r.contratante||{}).nome||''});
   var tel=recTelDe(r);
   if(typeof msgAbrirWa==='function') msgAbrirWa(msg,tel); else window.open('https://wa.me/?text='+encodeURIComponent(msg),'_blank');
   r.assinEnv=new Date().toISOString(); r.assinEnvN=(r.assinEnvN||0)+1;
@@ -4910,10 +4911,12 @@ nmCriarAnterior=function(){
 };
 /* ================= v53 · DESCONTOS NA NOTA (kv 'nf-descontos' {notaId:{v,m}}) =================
    O valor da NF não muda; o desconto sai do pagamento. Líquido = valor da NF − desconto. */
-function nmDesct(n){ var a=n&&(NM.desct||{})[n.id]; return a&&parseFloat(a.v)>0?{v:Math.round(parseFloat(a.v)*100)/100,m:(a.m||'').trim()}:null; }
+function nmDesct(n){ var a=n&&(NM.desct||{})[n.id]; return a&&parseFloat(a.v)>0?{v:Math.round(parseFloat(a.v)*100)/100,m:(a.m||'').trim(),d:a.d||'',rec:a.rec||''}:null; }
 function nmExtraN(n){ var a=n&&(NM.extraN||{})[n.id]; return a&&parseFloat(a.v)>0?{v:Math.round(parseFloat(a.v)*100)/100,m:(a.m||'').trim()}:null; }
 function nmLiquido(n){ if(nmZerada(n)) return 0; var d=nmDesct(n), x=nmExtraN(n); return Math.round(((parseFloat(n.valor)||0)-(d?d.v:0)+(x?x.v:0))*100)/100; }
-function nmSalvarDesct(id,v,m){ NM.desct=NM.desct||{}; if(v>0) NM.desct[id]={v:v,m:m||''}; else delete NM.desct[id]; return kvSalvar('nf-descontos',NM.desct); }
+/* v163 · do que é o desconto, com a data em que o adiantamento foi pago */
+function nmDescMot(d){ if(!d) return ''; var m=d.m||(d.d?'adiantamento':''); return m+(d.d&&!/\d{1,2}\/\d{1,2}/.test(m)?' pago em '+nm2Br(d.d):''); }
+function nmSalvarDesct(id,v,m){ NM.desct=NM.desct||{}; if(v>0) NM.desct[id]=Object.assign({},NM.desct[id]||{},{v:v,m:m||''}); else delete NM.desct[id]; return kvSalvar('nf-descontos',NM.desct); }
 (function(){
   var _vh=nmValorHtml; nmValorHtml=function(n,ed){ var h=_vh(n,ed), d=nmDesct(n); if(d&&NM.editVal!==n.id) h+='<small class="nm-desc-v" title="'+esc(d.m||'')+'">− '+moedaBR(d.v)+' desconto'+(d.m?' ('+esc(d.m)+')':'')+'<br><b>líquido '+moedaBR(nmLiquido(n))+'</b></small>'; return h; };
   var _re=nmReceberEnviar; nmReceberEnviar=function(id){
@@ -5121,7 +5124,9 @@ function nmPagHtml(n){
   return 'pagamento <b>'+nm2Br(c)+'</b>';
 }
 /* v158 · DATA E REGRA DE PAGAMENTO DA NF DE SERVIÇO escritas no recibo e no WhatsApp */
-var NF_REGRA_WA='📌 *Regra de pagamento:* data no sábado, paga na sexta; no domingo, paga na segunda; em feriado, paga no dia útil anterior.';
+var NF_REGRA_WA='*Regra de pagamento:* data de pagamento no sábado, paga na sexta; no domingo, paga na segunda; em feriado, paga no dia útil anterior.';
+/* v163 · o texto da regra é editável em Mensagens do WhatsApp › Regra de pagamento */
+function nfRegraWa(){ try{ return msgTexto('regra_pagamento')||NF_REGRA_WA; }catch(e){ return NF_REGRA_WA; } }
 var NF_REGRA_REC='Sábado: paga na sexta-feira. Domingo: paga na segunda-feira. Feriado: paga no dia útil anterior (fim de semana após sexta-feira feriado: paga na quinta-feira).';
 var NF_DSEM=['domingo','segunda-feira','terça-feira','quarta-feira','quinta-feira','sexta-feira','sábado'];
 function nfDSem(iso){ return NF_DSEM[new Date(iso+'T12:00:00').getDay()]; }
@@ -9386,7 +9391,7 @@ function cobDesenhar(){
   if(!l.length) h+='<div class="dm-vazio">Ninguém para cobrar nesse prazo. ✓</div>';
   else h+='<div class="cob-l">'+l.map(function(n){
     var p=nmPrest(n.colaborador_id), tel=cobTel(n), cb=COB.cobradas[n.id], dd=n.data_vencimento?diasAte(n.data_vencimento):null, hojeJa=cb&&(cb.em||'').slice(0,10)===hj;
-    return '<div class="cob-i'+(hojeJa?' feito':'')+'"><div><b>'+esc(p.nome||'—')+'</b><small>'+(n.tipo==='cache'?'🎤 cachê':'🧾 serviço')+' · '+esc(nomeMes((''+n.mes_referencia).slice(0,7)).toLowerCase())+(parseFloat(n.valor)?' · '+moedaBR(n.valor):'')+'</small></div>'+
+    return '<div class="cob-i'+(hojeJa?' feito':'')+'"><div><b>'+esc(p.nome||'—')+'</b><small>'+(n.tipo==='cache'?'🎤 cachê':'🧾 serviço')+' · '+esc(nomeMes((''+n.mes_referencia).slice(0,7)).toLowerCase())+(parseFloat(n.valor)?' · '+moedaBR(nmLiquido(n)):'')+'</small></div>'+
       '<span class="cob-v '+(dd!==null&&dd<0?'atr':dd!==null&&dd<=2?'urg':'')+'">'+(n.data_vencimento?(dd<0?'atrasou '+(-dd)+'d':dd===0?'paga hoje':'paga em '+dd+'d')+'<small>'+esc(ddmm(n.data_vencimento))+'</small>':'sem data')+'</span>'+
       '<span class="cob-h">'+(cb?'cobrado '+(cb.n>1?cb.n+'× · ':'')+'último '+esc(new Date(cb.em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})):'<i>ainda não cobrado</i>')+'</span>'+
       (tel?'<button type="button" class="nm-b wa" onclick="cobUma(\''+n.id+'\')">📲 '+(hojeJa?'De novo':'Cobrar')+'</button>':'<button type="button" class="nm-b" disabled title="Cadastre o telefone na ficha">sem telefone</button>')+'</div>'; }).join('')+'</div>';
@@ -10472,7 +10477,7 @@ function msgAbrirWa(msg,tel){ try{ if(navigator.clipboard&&navigator.clipboard.w
     var det=[], ad=nmAdic(n), prp=nmProporcional(n), dsc=nmDesct(n), xn=nmExtraN(n);
     if(ad){ det.push('Valor do contrato: '+moedaBR(nmBase(n))); det.push('Adicional: '+moedaBR(ad.v)+(ad.m?' ('+ad.m+')':'')); }
     if(prp) det.push('Valor proporcional: '+prp.dias+' dias de prestação (integral '+moedaBR(prp.base)+')');
-    if(dsc){ det.push('Valor da NF: '+moedaBR(n.valor||0)); det.push('Desconto: - '+moedaBR(dsc.v)+(dsc.m?' ('+dsc.m+')':'')); }
+    if(dsc){ det.push('Valor da NF: '+moedaBR(n.valor||0)); det.push('Desconto: - '+moedaBR(dsc.v)+(nmDescMot(dsc)?' ('+nmDescMot(dsc)+')':'')); }
     if(xn){ if(!dsc) det.push('Valor da NF: '+moedaBR(n.valor||0)); det.push('Valor extra (fora da NF): + '+moedaBR(xn.v)+(xn.m?' ('+xn.m+')':'')); }
     return msgMontar('nf_financeiro',{prestador:String(p.nome||'').toUpperCase(),tomador:t.nome||'',liberacao:lib,documento:doc,periodo:nmPeriodoTxt(n),detalhes:det.join('\n'),
       valor_liquido:moedaBR(nmLiquido(n)),pix:nmDadosPag(n).pix||'',data_pagamento:nmPagTxt(n)});
@@ -10543,7 +10548,7 @@ function msgSalvar(){
   if(!msgPodeEditar()) return; var t=el('msgTxt'), k=MSG.sel, v=(t&&t.value||'').replace(/\r/g,'');
   if(!v.trim()){ aviso('A mensagem não pode ficar vazia.',true); return; }
   var desconhecidos=(v.match(/\{([a-z_]+)\}/g)||[]).map(function(x){ return x.slice(1,-1); }).filter(function(f){ return !(f in MSG_PADRAO[k].campos); });
-  var ir=function(){ msgGravar(function(c){ if(v===MSG_PADRAO[k].texto) delete c[k]; else c[k]={texto:v,por:(EU&&EU.nome)||'',em:new Date().toISOString(),pixMig:true,regraMig:true}; },'✓ Mensagem salva. Vale a partir do próximo envio.'); };
+  var ir=function(){ msgGravar(function(c){ if(v===MSG_PADRAO[k].texto) delete c[k]; else c[k]={texto:v,por:(EU&&EU.nome)||'',em:new Date().toISOString(),pixMig:true,regraMig:true,descMig:true}; },'✓ Mensagem salva. Vale a partir do próximo envio.'); };
   if(desconhecidos.length) dialogo('Estes campos não existem nesta mensagem e vão aparecer como texto:\n'+desconhecidos.map(function(f){ return '{'+f+'}'; }).join(', ')+'\n\nSalvar mesmo assim?',{sim:ir}); else ir();
 }
 function msgPadrao(){ var k=MSG.sel; dialogo('Voltar "'+MSG_PADRAO[k].t+'" ao texto original?',{sim:function(){ msgGravar(function(c){ delete c[k]; },'Texto padrão restaurado.'); }}); }
@@ -29535,6 +29540,10 @@ function cadConviteHtml(n){
         <label>Desconto de…</label>
         <input type="text" id="notaDescontoMotivo" placeholder="Ex.: adiantamento, multa, equipamento">
       </div>
+      <div class="field">
+        <label>Adiantamento pago em</label>
+        <input type="date" id="notaDescontoData" title="Dia em que o adiantamento foi pago. Vai na mensagem e no recibo.">
+      </div>
     </div>
     <div class="row" id="rowExtraNota">
       <div class="field">
@@ -30238,13 +30247,13 @@ document.getElementById('btnSalvarNota').addEventListener('click',ev=>{
 },true);
 abrirModalNota=(function(orig){ return function(id){
   orig(id);
-  document.getElementById('notaDesconto').value=''; document.getElementById('notaDescontoMotivo').value=''; document.getElementById('notaExtra').value=''; document.getElementById('notaExtraMotivo').value=''; atualizarLiquido();
+  document.getElementById('notaDesconto').value=''; document.getElementById('notaDescontoMotivo').value=''; document.getElementById('notaDescontoData').value=''; document.getElementById('notaExtra').value=''; document.getElementById('notaExtraMotivo').value=''; atualizarLiquido();
   if(id) lerExtrasNota().then(m=>{ const x=(m||{})[id]; if(x&&parseFloat(x.v)>0){ document.getElementById('notaExtra').value=x.v; document.getElementById('notaExtraMotivo').value=x.m||''; } atualizarLiquido(); });
-  if(id) lerDescontos().then(m=>{ const x=(m||{})[id]; if(x&&parseFloat(x.v)>0){ document.getElementById('notaDesconto').value=x.v; document.getElementById('notaDescontoMotivo').value=x.m||''; } atualizarLiquido(); });
+  if(id) lerDescontos().then(m=>{ const x=(m||{})[id]; if(x&&parseFloat(x.v)>0){ document.getElementById('notaDesconto').value=x.v; document.getElementById('notaDescontoMotivo').value=x.m||''; document.getElementById('notaDescontoData').value=x.d||''; } atualizarLiquido(); });
 }; })(abrirModalNota);
 document.getElementById('btnSalvarNota').addEventListener('click',()=>{
   const idAntes=document.getElementById('notaId').value, qtd=notas.length;
-  const v=Math.round((parseFloat(document.getElementById('notaDesconto').value)||0)*100)/100, m=document.getElementById('notaDescontoMotivo').value.trim();
+  const v=Math.round((parseFloat(document.getElementById('notaDesconto').value)||0)*100)/100, m=document.getElementById('notaDescontoMotivo').value.trim(), dAd=document.getElementById('notaDescontoData').value||'';
   const ev2=Math.round((parseFloat(document.getElementById('notaExtra').value)||0)*100)/100, em2=document.getElementById('notaExtraMotivo').value.trim();
   let tent=0;
   const salvar=()=>{
@@ -30258,8 +30267,8 @@ document.getElementById('btnSalvarNota').addEventListener('click',()=>{
     });
     lerDescontos().then(map=>{
       const atual=map[id]; if(!v&&!atual) return;
-      if(v>0) map[id]={v,m}; else delete map[id];
-      const P=parentNF(); if(P&&P.kvSalvar) P.kvSalvar('nf-descontos',map).catch(()=>toast('⚠️ Não consegui salvar o desconto.'));
+      if(v>0) map[id]=Object.assign({},atual||{},{v,m,d:dAd}); else delete map[id];
+      const P=parentNF(); if(P&&P.kvSalvar) P.kvSalvar('nf-descontos',map).then(()=>{ try{ if(P.desenharNotasMes) P.desenharNotasMes(); }catch(e){} }).catch(()=>toast('⚠️ Não consegui salvar o desconto.'));
       if(P&&P.NM) P.NM.desct=map;
     });
   };
@@ -35775,13 +35784,17 @@ function pagDesenhar(c){
      2) monta o texto pelo cadastro de mensagens (nf_cobranca ou nf_cobranca_2) + PIX da ficha;
      3) abre o WhatsApp do prestador (telefone da ficha / digitado na linha / freelancers) e copia o texto;
      4) atualiza o contador de cobranças. */
+/* v163 · desconto na mensagem: as duas linhas só aparecem quando a nota tem desconto */
+function nmDescCampos(n){ var d=n&&nmDesct(n), x=n&&nmExtraN(n); if(!d||!parseFloat(n.valor)) return {desconto:'',valor_receber:''};
+  return {desconto:moedaBR(d.v)+(nmDescMot(d)?' ('+nmDescMot(d)+')':''),valor_receber:moedaBR(nmLiquido(n))+(x?' (já com + '+moedaBR(x.v)+(x.m?' de '+x.m:' de extra')+')':'')}; }
 function nmCobMsg(n,vez){
   var p=nmPrest(n.colaborador_id)||{}, t=nmTomador(n), prp=nmProporcional(n), em=nmEmissaoEsperada(n);
   var br=function(i){ return i?(''+i).slice(0,10).split('-').reverse().join('/'):''; };
   var primeiro=(''+(p.nome||'')).trim().split(/\s+/)[0]; primeiro=primeiro.charAt(0)+primeiro.slice(1).toLowerCase();
   var v={primeiro_nome:primeiro,tipo:n.tipo==='cache'?'cachê':'prestação de serviço',mes:nomeMes((''+n.mes_referencia).slice(0,7)).toLowerCase(),
-    data_emissao:em?br(em):'',valor:parseFloat(n.valor)?moedaBR(n.valor)+(prp?' (proporcional a '+prp.dias+' dias de serviço)':'')+(nmAdic(n)?' (já com o adicional)':''):'',
-    tomador:t.nome?t.nome+(t.cnpj?' · CNPJ '+t.cnpj:''):'',descricao:nmDescCompleta(n)||'',regra_pagamento:n.tipo==='servico'?NF_REGRA_WA:''};
+    data_emissao:em?br(em):'',valor:parseFloat(n.valor)?moedaBR(n.valor)+(prp?' (proporcional a '+prp.dias+' dias de serviço)':'')+(nmAdic(n)?' (já com o adicional)':'')+(nmDesct(n)?' (valor da nota)':''):'',
+    tomador:t.nome?t.nome+(t.cnpj?' · CNPJ '+t.cnpj:''):'',descricao:nmDescCompleta(n)||'',regra_pagamento:n.tipo==='servico'?nfRegraWa():''};
+  Object.assign(v,nmDescCampos(n));
   var msg;
   if(vez<=1){
     var venc=nmVencCerto(n), dd=venc?diasAte(venc):9;
@@ -37659,7 +37672,7 @@ function cxmRecEnviar(notaId){
   var l=recLista(), k=cxmRecIdx(notaId), r=l[k], n=nmNota(notaId); if(!r){ aviso('Gere o recibo primeiro.'); return; } recAcertar(r);
   var pr=(''+(r.resp||r.nome||'')).trim().split(/\s+/)[0]||''; pr=pr.charAt(0)+pr.slice(1).toLowerCase();
   var br=function(i){ return i?(''+i).slice(0,10).split('-').reverse().join('/'):''; };
-  var msg; try{ msg=msgMontar('recibo_assinatura',{primeiro_nome:pr,numero:r.num||'',valor:moedaBR(r.liquido),periodo:r.periodo||r.servico||'—',servico:r.servico||'—',data_pagamento:br(r.dataPag),regra_pagamento:r.vencCad?NF_REGRA_WA:'',empresa:(r.contratante||{}).nome||''}); }catch(e){ msg=''; }
+  var msg; try{ msg=msgMontar('recibo_assinatura',{primeiro_nome:pr,numero:r.num||'',valor:moedaBR(r.liquido),periodo:r.periodo||r.servico||'—',servico:r.servico||'—',data_pagamento:br(r.dataPag),regra_pagamento:r.vencCad?nfRegraWa():'',empresa:(r.contratante||{}).nome||''}); }catch(e){ msg=''; }
   if(!msg) msg='Oi, '+pr+'! Tudo bem? 😊\n\nSegue o recibo '+(r.num||'')+' do seu cachê ('+moedaBR(r.liquido)+'), referente a '+(r.periodo||r.servico||'')+'.\nPode assinar e me devolver por aqui? Assim que voltar assinado eu libero o pagamento.\n\nObrigada!';
   var tel=''; try{ tel=(n&&nmTelDe(n.colaborador_id))||recTelDe(r)||''; }catch(e){}
   if(typeof msgAbrirWa==='function') msgAbrirWa(msg,tel); else { var t=soDig(tel); if(t.length===10||t.length===11) t='55'+t; window.open((t?'https://wa.me/'+t:'https://wa.me/')+'?text='+encodeURIComponent(msg),'_blank'); }
@@ -38977,14 +38990,16 @@ try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v=
   // 👍 OK do cachê
   cxfMsgOk=function(n){
     var p=nmPrest(n.colaborador_id)||{}, M=(''+n.mes_referencia).slice(0,7), nm=(typeof opPrimeiroNome==='function')?opPrimeiroNome(p.nome):String(p.nome||'').split(' ')[0];
-    return msgMontar('cache_ok',{primeiro_nome:nm,mes:nomeMes(M).toLowerCase(),periodo:'01/'+M.slice(5,7)+' a '+nm2Br(nmUltimoDia(M)),valor:moedaBR(parseFloat(n.valor)||0)});
+    return msgMontar('cache_ok',{primeiro_nome:nm,mes:nomeMes(M).toLowerCase(),periodo:'01/'+M.slice(5,7)+' a '+nm2Br(nmUltimoDia(M)),
+      valor:moedaBR(parseFloat(n.valor)||0)+(nmDesct(n)?' - desconto '+moedaBR(nmDesct(n).v)+(nmDescMot(nmDesct(n))?' ('+nmDescMot(nmDesct(n))+')':'')+' = '+moedaBR(nmLiquido(n)):'')});
   };
   // 🎤 NF de cachê pela OP (pessoa)
   opMsg=function(o,i){
     var p=i.colaborador_id?nmPrest(i.colaborador_id):{}, E=(NM.dados.emp||{})[i.empresa_id||p.empresa_id]||{};
     var per=o.periodo_ini&&o.periodo_fim?nm2Br(o.periodo_ini)+' a '+nm2Br(o.periodo_fim):nomeMes(o.mes_referencia).toLowerCase();
     var desc=((NM.desc||{})[i.colaborador_id]||'').trim()||('Cachê referente a serviços prestados em eventos no período de '+per);
-    return msgMontar('op_cobranca',{primeiro_nome:opPrimeiroNome(i.nome),mes:nomeMes(o.mes_referencia).toLowerCase(),periodo:per,valor:moedaBR(i.valor),tomador:E.nome?E.nome+(E.cnpj?' · CNPJ '+E.cnpj:''):'',descricao:desc,data_pagamento:opPagamento(o,i)});
+    return msgMontar('op_cobranca',Object.assign({primeiro_nome:opPrimeiroNome(i.nome),mes:nomeMes(o.mes_referencia).toLowerCase(),periodo:per,valor:moedaBR(i.valor),tomador:E.nome?E.nome+(E.cnpj?' · CNPJ '+E.cnpj:''):'',descricao:desc,data_pagamento:opPagamento(o,i)},
+      (function(){ var n=opNotaDo(i); return n&&Math.abs((parseFloat(n.valor)||0)-(+i.valor||0))<0.01?nmDescCampos(n):{desconto:'',valor_receber:''}; })()));
   };
   // 💰 custo adicional no grupo
   cswMsg=function(r,comp){
@@ -42942,6 +42957,7 @@ var RA={lista:null,form:null,busca:''};
 var RA_TIPOS=[
   {id:'teste',t:'Teste prático',ic:'🧪',desc:'Auxílio alimentação e transporte (VA e VT) nos dias de teste prático: {dias}.',on:['va','vt']},
   {id:'dias',t:'Dias trabalhados',ic:'📅',desc:'Pagamento de dias trabalhados: {dias}.',on:['dias']},
+  {id:'adiant',t:'Adiantamento',ic:'💵',desc:'',on:['outro']},
   {id:'ajuda',t:'Ajuda de custo',ic:'🚗',desc:'Ajuda de custo referente a ',on:['outro']},
   {id:'reemb',t:'Reembolso de despesa',ic:'🧾',desc:'Reembolso de despesa com ',on:['outro']},
   {id:'premio',t:'Prêmio / gratificação',ic:'🏆',desc:'Prêmio referente a ',on:['outro']},
@@ -42990,14 +43006,14 @@ function raDiasTxt(l){ l=(l||[]).slice().sort(); if(!l.length) return ''; return
 /* ---------- pessoas para a busca: fichas CLT + candidatos do teste prático ---------- */
 function raPessoas(){
   var out=[], hj=hoje();
-  (CX.dados||[]).forEach(function(c){ if(!c||!c.nome) return; if(typeof equipe==='function'&&equipe(c)==='externa') return;
+  (CX.dados||[]).forEach(function(c){ if(!c||!c.nome) return; var pj=typeof equipe==='function'&&equipe(c)==='externa'; if(pj&&!(RA.form&&RA.form.tipo==='adiant')) return; /* PJ só no adiantamento */
     var at=typeof ativoEm==='function'?ativoEm(c,hj):true;
-    out.push({k:'c'+c.id,orig:'ficha',ativo:at,nome:(''+c.nome).toUpperCase(),cpf:c.cpf||'',empresa:c.empresa||'',funcao:c.funcao||'',pix:c.pix||'',banco:c.banco||'',clt:equipe(c)==='interna'}); });
+    out.push({k:'c'+c.id,orig:'ficha',ativo:at,nome:(''+c.nome).toUpperCase(),cpf:c.cpf||'',empresa:c.empresa||'',funcao:c.funcao||'',pix:c.pix||'',banco:c.banco||'',clt:equipe(c)==='interna',pj:pj}); });
   (TP.lista||[]).forEach(function(t){ if(!t||!t.nome) return;
     out.push({k:'t'+t.id,orig:'teste',ativo:true,nome:(''+t.nome).toUpperCase(),cpf:t.cpf||'',empresa:t.empresa||'',funcao:t.funcao||'',pix:t.pix||'',banco:t.banco||'',datas:t.datas||[],va:t.va,vt:t.vt}); });
   return out;
 }
-function raAbrir(){
+function raAbrir(dep){
   if(!raPode()){ aviso('Recibos com valores ficam com a gestora.',true); return; }
   modal2('raOv','<div class="imp-box"><p class="vazio">Carregando…</p></div>');
   Promise.all([
@@ -43006,7 +43022,7 @@ function raAbrir(){
     TP.lista?null:(typeof tpCarregar==='function'?tpCarregar().catch(function(){}):null),
     (typeof CADASTRO!=='undefined'&&CADASTRO)?null:(typeof carregarCadastro==='function'?carregarCadastro().catch(function(){}):null),
     (typeof NM!=='undefined'&&(!NM.dados||!NM.dados.emp)&&typeof carregarEmpresasRecibo==='function')?carregarEmpresasRecibo().catch(function(){}):null
-  ]).then(function(){ raNovo(); },function(){ raNovo(); });
+  ]).then(function(){ raNovo(); if(typeof dep==='function') dep(); },function(){ raNovo(); if(typeof dep==='function') dep(); });
 }
 function raNovo(){
   var e=raEmpresas()[0]||{nome:'',cnpj:''};
@@ -43027,16 +43043,20 @@ function raCampo(k,v){
   if(k==='empresa') f.cidade=recCidade(v);
   if(k==='nome') f.nome=(v||'').toUpperCase();
   if(k==='cpf') f.cpf=raCpfFmt(v);
-  if(k==='tipo'){ raAplicaTipo(); f.descricao=raDescPadrao(); }
+  if(k==='tipo'){ raAplicaTipo(); f.descricao=raDescPadrao();
+    if(v==='adiant'){ f.dataPag=''; f.abate=raAbatePadrao(); } else { if(!f.dataPag) f.dataPag=hoje(); f.notaId=''; f.acerto=null; f.abate=''; } }
   if(['tipo','empresa','forma','vias','assinar'].indexOf(k)>=0) raDesenhar(); else raAtualizaResumo();
 }
+function raMesTxt(){ return nomeMes(hoje().slice(0,7)).toLowerCase(); }
+function raAbatePadrao(){ return RA.form.pjotinha?'pagamento da prestação de serviço de '+raMesTxt():'folha de pagamento de '+raMesTxt(); }
 function raDescPadrao(){
+  if(RA.form.tipo==='adiant') return RA.form.pjotinha?'Adiantamento do pagamento da prestação de serviço de '+raMesTxt():'Adiantamento salarial de '+raMesTxt();
   var f=RA.form, t=raTipo(f.tipo), dias=raDiasTxt(f.datas||[]);
   return t.desc.replace('{dias}',dias||'___/___');
 }
 function raEscolher(k){
   var p=raPessoas().filter(function(x){ return x.k===k; })[0], f=RA.form; if(!p||!f) return;
-  f.pessoa=k; f.nome=p.nome; f.cpf=raCpfFmt(p.cpf); f.funcao=p.funcao; f.clt=!!(p.clt&&p.ativo);
+  f.pessoa=k; f.nome=p.nome; f.cpf=raCpfFmt(p.cpf); f.funcao=p.funcao; f.clt=!!(p.clt&&p.ativo); f.pjotinha=!!p.pj; if(f.tipo==='adiant'){ f.notaId=''; f.acerto=null; f.abate=raAbatePadrao(); }
   var e=raEmpresaDe(p.empresa); if(e){ f.empresa=e.nome; f.cidade=recCidade(e.nome); }
   f.chave=p.pix||''; f.banco=p.banco||'';
   if(p.orig==='teste'){
@@ -43062,7 +43082,7 @@ function raSugHtml(){
     .sort(function(a,b){ return (b.ativo-a.ativo)||a.nome.localeCompare(b.nome); }).slice(0,8);
   if(!l.length) return '<div class="ra-sg-v">Ninguém com esse nome. Digite os dados abaixo à mão.</div>';
   return l.map(function(p){ return '<button type="button" class="ra-sg" onclick="raEscolher(\''+p.k+'\')"><b>'+esc(p.nome)+'</b><span>'+
-    (p.orig==='teste'?'<em class="t">🧪 teste prático</em>':(p.ativo?'<em>CLT</em>':'<em class="d">desligado</em>'))+esc(p.empresa||'')+(p.funcao?' · '+esc(p.funcao):'')+'</span></button>'; }).join('');
+    (p.orig==='teste'?'<em class="t">🧪 teste prático</em>':(p.ativo?'<em>'+(p.pj?'PJ':'CLT')+'</em>':'<em class="d">desligado</em>'))+esc(p.empresa||'')+(p.funcao?' · '+esc(p.funcao):'')+'</span></button>'; }).join('');
 }
 function raAtualizaResumo(){
   var f=RA.form, v=raTotal(f), a=el('raVal'), b=el('raExt');
@@ -43079,7 +43099,7 @@ function raDesenhar(){
     '<div class="ra-bd">'+
     (f.editando?'<div class="ra-edit"><span>✏️ Editando o recibo <b>'+esc(f.editando)+'</b>. O número continua o mesmo. Se a via antiga já foi assinada, descarte e peça a assinatura na nova.</span><button type="button" class="nm-b" onclick="raNovo()">Cancelar edição</button></div>':'')+
     '<div class="rec-sec">1 · Quem recebe</div>'+
-    '<div class="ra-busca"><input class="nm-in" id="raBuscaIn" placeholder="🔎 Buscar por nome ou CPF (fichas CLT e teste prático)" value="'+esc(RA.busca)+'" oninput="raBusca(this.value)" autocomplete="off"><div id="raSug">'+raSugHtml()+'</div></div>'+
+    '<div class="ra-busca"><input class="nm-in" id="raBuscaIn" placeholder="🔎 Buscar por nome ou CPF ('+(f.tipo==='adiant'?'fichas CLT, PJ e teste prático':'fichas CLT e teste prático')+')" value="'+esc(RA.busca)+'" oninput="raBusca(this.value)" autocomplete="off"><div id="raSug">'+raSugHtml()+'</div></div>'+
     '<div class="rec-g">'+inp('nome','Nome completo','',"rec-lg")+inp('cpf','CPF','inputmode="numeric" placeholder="000.000.000-00"')+inp('funcao','Função (opcional)')+'</div>'+
     '<div class="rec-sec">2 · Empresa pagadora</div><div class="rec-g">'+
       '<label class="rec-lg">Empresa<select class="nm-in" onchange="raCampo(\'empresa\',this.value)">'+emps.map(function(e){ return '<option value="'+esc(e.nome)+'"'+(e.nome===f.empresa?' selected':'')+'>'+esc(e.nome)+(e.cnpj?' · '+esc(e.cnpj):' · sem CNPJ')+'</option>'; }).join('')+'</select></label></div>'+
@@ -43104,7 +43124,7 @@ function raDesenhar(){
     '<div class="rec-sec">4 · Pagamento</div><div class="rec-g">'+
       '<label>Forma<select class="nm-in" onchange="raCampo(\'forma\',this.value)">'+['PIX','Dinheiro','Transferência bancária'].map(function(o){ return '<option'+(o===f.forma?' selected':'')+'>'+o+'</option>'; }).join('')+'</select></label>'+
       (f.forma==='Dinheiro'?'':inp('chave',f.forma==='PIX'?'Chave PIX':'Banco / agência / conta'))+
-      inp('dataPag','Data do pagamento','type="date"')+inp('cidade','Local')+'</div>'+
+      inp('dataPag',f.tipo==='adiant'?'📅 Data em que foi pago':'Data do pagamento','type="date"')+inp('cidade','Local')+(f.tipo==='adiant'?inp('abate','Descontar de','placeholder="Ex.: folha de pagamento de dezembro de 2026"','rec-lg'):'')+'</div>'+
     '<div class="ra-ops"><label><input type="checkbox"'+(f.vias===2?' checked':'')+' onchange="raCampo(\'vias\',this.checked?2:1)"> ✂️ 2 vias na mesma folha (empresa + colaborador)</label>'+
       '<label><input type="checkbox"'+(f.assinar?' checked':'')+' onchange="raCampo(\'assinar\',this.checked)"> ✍️ Sair com a minha assinatura pela empresa</label></div>'+
     (hist.length?'<div class="rec-sec">Últimos recibos</div><div class="ra-hist">'+hist.map(function(r){ return '<div class="ra-h'+(f.editando===r.num?' ed':'')+'"><b>'+esc(r.num)+'</b><span>'+esc(r.nome)+'<small>'+esc(raTipo(r.tipo).t)+' · '+esc(r.dataPag?r.dataPag.split('-').reverse().join('/'):'')+(r.editadoEm?' · ✏️ editado':'')+'</small></span><em>'+esc(moedaBR(r.valor))+'</em><span class="ra-hb">'+(r.origem==='teste'?'<small class="ra-auto">🧪 do teste</small>':'<button type="button" class="nm-b" onclick="raEditar(\''+esc(r.num)+'\')" title="Corrigir este recibo">✏️ Editar</button>')+'<button type="button" class="nm-b" onclick="raSegundaVia(\''+esc(r.num)+'\')" title="Imprimir de novo">🖨 2ª via</button></span></div>'; }).join('')+'</div>':'')+
@@ -43118,9 +43138,11 @@ function raGerar(){
   if(!(v>0)){ aviso('Preencha a quantidade de dias e o valor unitário de pelo menos um item.',true); return; }
   var itens=[]; RA_ITENS.forEach(function(i){ var it=f.itens[i.k]; if(it.on&&raSub(it)>0) itens.push({k:i.k,t:i.k==='outro'?((it.desc||'').trim()||'Outro valor'):i.t,qtd:raQ(it.qtd),unit:nmNum(it.unit)||0,tot:raSub(it),dia:i.k!=='outro',sal:i.k==='dias'?(nmNum(it.sal)||0):0,div:i.k==='dias'?(+it.div||30):0}); });
   if(!(f.descricao||'').trim()){ aviso('Escreva a descrição do pagamento.',true); return; }
+  if(f.tipo==='adiant'&&!f.dataPag){ aviso('Escolha a data em que o adiantamento foi pago.',true); return; }
   var r={num:'',tipo:f.tipo,criado:new Date().toISOString(),por:(EU&&EU.nome)||'',pessoa:f.pessoa||'',nome:f.nome.trim(),cpf:f.cpf,funcao:f.funcao||'',
     empresa:{nome:e.nome,cnpj:e.cnpj||''},descricao:f.descricao.trim(),ref:(f.ref||'').trim(),itens:itens,valor:v,
     forma:f.forma,chave:f.forma==='Dinheiro'?'':(f.chave||''),dataPag:f.dataPag||hoje(),cidade:f.cidade||recCidade(e.nome),vias:f.vias,assinar:!!f.assinar};
+  if(f.tipo==='adiant') Object.assign(r,{abate:(f.abate||'').trim(),notaId:f.notaId||'',cnpjRec:f.cnpjRec||'',acerto:f.acerto||null});
   var ed=f.editando;
   raCarregar().then(function(l){
     if(ed){ var k=-1; l.forEach(function(x,i){ if(x.num===ed) k=i; }); if(k<0) throw 'sumiu';
@@ -43129,7 +43151,10 @@ function raGerar(){
       if(!raImprimir(r)) throw 'popup'; l[k]=r; }
     else { r.num=raProximoNum(); if(!raImprimir(r)) throw 'popup'; l.push(r); }
     RA.lista=l; return kvSalvar('recibos-avulsos',l); })
-    .then(function(){ aviso(ed?'✓ Recibo '+r.num+' corrigido e salvo.':'✓ Recibo '+r.num+' gerado e registrado.'); raNovo(); })
+    .then(function(){ /* a data e o nº do recibo voltam para o desconto da nota */
+      var x=r.notaId&&(NM.desct||{})[r.notaId]; if(!x) return; x.d=r.dataPag; x.rec=r.num;
+      return kvSalvar('nf-descontos',NM.desct).then(function(){ try{ desenharNotasMes(); }catch(e){} },function(){ aviso('O recibo foi salvo, mas a data não foi gravada no desconto da nota.',true); }); })
+    .then(function(){ aviso(ed?'✓ Recibo '+r.num+' corrigido e salvo.':'✓ Recibo '+r.num+' gerado e registrado.'); raNovo(); if(r.notaId) el('raOv').classList.remove('on'); })
     .catch(function(x){ if(x==='sumiu') aviso('Não achei esse recibo no histórico. Abra de novo e tente outra vez.',true); else if(x!=='popup') aviso('O recibo abriu, mas não consegui registrar no sistema. Tente de novo.',true); });
 }
 /* editar um recibo já emitido: mesmo número, guarda quem e quando alterou */
@@ -43138,8 +43163,10 @@ function raEditar(num){
   var it=raItensVazios(), lst=r.itens||((r.qtd&&r.unit)?[{k:'outro',t:'Valor',qtd:r.qtd,unit:r.unit}]:(r.valor?[{k:'outro',t:'Valor',qtd:1,unit:r.valor}]:[]));
   lst.forEach(function(i){ var k=it[i.k]?i.k:'outro', o=it[k]; o.on=true; o.qtd=String(i.qtd==null?'':i.qtd).replace('.',','); o.unit=nmMoeda(i.unit); if(k==='dias'&&i.sal){ o.sal=nmMoeda(i.sal); o.div=i.div||30; o.salFicha=false; } if(k==='outro'&&i.t&&i.t!=='Outro valor'&&i.t!=='Valor') o.desc=i.t; });
   RA.form={editando:r.num,tipo:r.tipo,pessoa:r.pessoa||'',nome:r.nome||'',cpf:r.cpf||'',funcao:r.funcao||'',empresa:(r.empresa||{}).nome||'',descricao:r.descricao||'',ref:r.ref||'',
-    itens:it,datas:[],forma:r.forma||'PIX',chave:r.chave||'',dataPag:r.dataPag||hoje(),cidade:r.cidade||'',vias:r.vias||2,assinar:r.assinar!==false,clt:false};
-  var c=(CX.dados||[]).filter(function(x){ return r.pessoa&&'c'+x.id===r.pessoa; })[0]; if(c&&typeof equipe==='function') RA.form.clt=equipe(c)==='interna'&&ativoEm(c,hoje());
+    itens:it,datas:[],forma:r.forma||'PIX',chave:r.chave||'',dataPag:r.dataPag||hoje(),cidade:r.cidade||'',vias:r.vias||2,assinar:r.assinar!==false,clt:false,
+    abate:r.abate||'',notaId:r.notaId||'',cnpjRec:r.cnpjRec||'',acerto:r.acerto||null};
+  var c=(CX.dados||[]).filter(function(x){ return r.pessoa&&'c'+x.id===r.pessoa; })[0]; if(c&&typeof equipe==='function') RA.form.pjotinha=equipe(c)==='externa';
+  if(c&&typeof equipe==='function') RA.form.clt=equipe(c)==='interna'&&ativoEm(c,hoje());
   RA.busca=''; raDesenhar(); var b=document.querySelector('#raOv .ra-bd'); if(b) b.scrollTop=0;
 }
 function raSegundaVia(num){ var r=(RA.lista||[]).filter(function(x){ return x.num===num; })[0]; if(r) raImprimir(r,true); }
@@ -43151,16 +43178,22 @@ function raImprimir(r,segunda,win){
   var comp=its.length?'<table class="comp"><tr><th>Composição</th><th class="n">Qtd. dias</th><th class="n">Valor unitário</th><th class="n">Total</th></tr>'+
     its.map(function(i){ return '<tr><td>'+esc(i.t)+(i.sal?' <small>(salário '+esc(moedaBR(i.sal))+' ÷ '+esc(i.div||30)+')</small>':'')+'</td><td class="n">'+(i.sem?'—':esc(nf(i.qtd))+(i.dia?(i.qtd==1?' dia':' dias'):''))+'</td><td class="n">'+(i.sem?'—':esc(moedaBR(i.unit)))+'</td><td class="n">'+esc(moedaBR(i.tot))+'</td></tr>'; }).join('')+
     '<tr class="tt"><td colspan="3">Total pago</td><td class="n">'+esc(moedaBR(r.valor))+'</td></tr></table>':'';
+  var adi=r.tipo==='adiant', ac=adi&&r.acerto;
+  if(adi) comp=ac&&Math.abs(ac.desc-r.valor)<0.01?'<table class="comp"><tr><th>Acerto no pagamento de '+esc(br(ac.data))+'</th><th class="n">Valor</th></tr>'+
+    '<tr><td>'+esc(ac.rot)+'</td><td class="n">'+esc(moedaBR(ac.bruto))+'</td></tr><tr><td>(−) Adiantamento pago em '+esc(br(r.dataPag))+'</td><td class="n">- '+esc(moedaBR(ac.desc))+'</td></tr>'+
+    (ac.extra?'<tr><td>(+) Valor extra'+(ac.extraM?' · '+esc(ac.extraM):'')+'</td><td class="n">'+esc(moedaBR(ac.extra))+'</td></tr>':'')+
+    '<tr class="tt"><td>Valor a receber</td><td class="n">'+esc(moedaBR(ac.liq))+'</td></tr></table>':'';
   var dfull=raDescCompleta(r.descricao,its);
   var decl='Recebi de <b>'+esc(r.empresa.nome)+'</b>'+(r.empresa.cnpj?', CNPJ '+esc(r.empresa.cnpj)+',':'')+' a importância de <b>'+esc(moedaBR(r.valor))+'</b> ('+esc(porExtenso(r.valor))+'), referente a: '+esc(dfull.replace(/\.$/,''))+(r.ref?' ('+esc(r.ref)+')':'')+'. Pelo que dou plena quitação quanto a este valor.';
+  if(adi) decl='Recebi de <b>'+esc(r.empresa.nome)+'</b>'+(r.empresa.cnpj?', CNPJ '+esc(r.empresa.cnpj)+',':'')+' em <b>'+esc(br(r.dataPag))+'</b> a importância de <b>'+esc(moedaBR(r.valor))+'</b> ('+esc(porExtenso(r.valor))+'), a título de adiantamento. Autorizo o desconto integral deste valor em: <b>'+esc(r.abate||'meu próximo pagamento')+'</b>, e dou quitação quanto ao valor recebido.';
   var via=function(nomeVia){ return '<section class="via">'+
-    '<div class="top"><img src="'+NM_LOGO+'" alt="ILED"><div><h1>Recibo de Pagamento</h1><p>'+esc(r.origem==='porfora'?'💵 Valores do mês':t.ic+' '+t.t)+(nomeVia?' · <b>'+nomeVia+'</b>':'')+'</p></div><div class="dir"><b>Nº '+esc(r.num)+'</b><br>'+(segunda?'2ª via · ':'')+'Emitido em '+esc(br(r.criado))+(r.editadoEm?'<br>Revisado em '+esc(br(r.editadoEm)):'')+'</div></div>'+
+    '<div class="top"><img src="'+NM_LOGO+'" alt="ILED"><div><h1>'+(adi?'Recibo de Adiantamento':'Recibo de Pagamento')+'</h1><p>'+esc(r.origem==='porfora'?'💵 Valores do mês':t.ic+' '+t.t)+(nomeVia?' · <b>'+nomeVia+'</b>':'')+'</p></div><div class="dir"><b>Nº '+esc(r.num)+'</b><br>'+(segunda?'2ª via · ':'')+'Emitido em '+esc(br(r.criado))+(r.editadoEm?'<br>Revisado em '+esc(br(r.editadoEm)):'')+'</div></div>'+
     '<div class="cx"><div class="vl"><div><small>Valor recebido</small><b>'+esc(moedaBR(r.valor))+'</b></div><i>('+esc(porExtenso(r.valor))+')</i></div>'+
-    '<table>'+linha('Recebedor',r.nome)+linha('CPF'+(r.funcao?' · Função':''),r.cpf+(r.funcao?' · '+r.funcao:''))+linha('Empresa pagadora',r.empresa.nome+(r.empresa.cnpj?' · CNPJ '+r.empresa.cnpj:''))+
+    '<table>'+linha('Recebedor',r.nome)+linha('CPF'+(r.funcao?' · Função':''),r.cpf+(r.funcao?' · '+r.funcao:''))+(r.cnpjRec?linha('CNPJ do prestador',r.cnpjRec):'')+linha('Empresa pagadora',r.empresa.nome+(r.empresa.cnpj?' · CNPJ '+r.empresa.cnpj:''))+
       '<tr><th>Descrição</th><td>'+esc(dfull)+(r.ref?'<br><small>'+esc(r.ref)+'</small>':'')+'</td></tr>'+
-      linha('Pagamento',r.forma+(r.chave?' · '+r.chave:'')+' · em '+br(r.dataPag))+'</table>'+comp+
+      linha('Pagamento',r.forma+(r.chave?' · '+r.chave:'')+' · em '+br(r.dataPag))+(adi?linha('Descontar de',r.abate):'')+'</table>'+comp+
     '<p class="decl">'+decl+'</p>'+
-    '<p class="loc">'+esc(r.cidade||'Brasília/DF')+', '+esc(recDataExt(r.dataPag))+'.</p>'+
+    '<p class="loc">'+esc(r.cidade||'Brasília/DF')+', '+esc(recDataExt(adi?isoLocal(new Date(r.criado)):r.dataPag))+'.</p>'+
     '<div class="ass"><div class="col"><div class="sg"></div><div class="ln"><b>'+esc(r.nome)+'</b><br>Recebedor · CPF '+esc(r.cpf||'______________')+'</div></div>'+
       '<div class="col"><div class="sg">'+(r.assinar!==false?'<img src="'+ASSIN_DP+'" alt="Assinatura">':'')+'</div><div class="ln"><b>'+esc(r.empresa.nome)+'</b><br>'+(r.assinar!==false?esc(ASSIN_DP_NOME)+' · '+esc(ASSIN_DP_CARGO):(r.porNome?esc(r.porNome)+' · RH/DP':'Pela empresa'))+'</div></div></div>'+
     '<div class="rod"><span>Dados usados só para comprovação de pagamento (LGPD · Lei 13.709/2018).</span><span>Central DP · ILED · '+esc(r.num)+'</span></div></div></section>'; };
@@ -43806,7 +43839,7 @@ try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v=
     var bl=(k==='recibo_assinatura'?'📅 Data do pagamento: {data_pagamento}\n':'')+R, i=t.lastIndexOf('Obrigad'), p=i<0?-1:t.lastIndexOf('\n\n',i);
     return p<0?t+'\n\n'+bl:t.slice(0,p)+'\n\n'+bl+t.slice(p);
   }
-  try{ KS.forEach(function(k){ var m=MSG_PADRAO[k]; if(!m) return; m.campos.regra_pagamento='Regra do sábado, domingo e feriado (só em prestação de serviço)'; m.texto=por(m.texto,k); m.ex=m.ex||{}; m.ex.regra_pagamento=NF_REGRA_WA; }); }catch(e){ console.warn('v158',e); }
+  try{ KS.forEach(function(k){ var m=MSG_PADRAO[k]; if(!m) return; m.campos.regra_pagamento='Regra do sábado, domingo e feriado (só em prestação de serviço)'; m.texto=por(m.texto,k); m.ex=m.ex||{}; Object.defineProperty(m.ex,'regra_pagamento',{configurable:true,enumerable:true,get:nfRegraWa}); }); }catch(e){ console.warn('v158',e); }
   if(typeof msgCarregar==='function'){ var _mc=msgCarregar; msgCarregar=function(){
     return _mc.apply(this,arguments).then(function(c){
       var mudou=false; KS.forEach(function(k){ var x=c&&c[k]; if(x&&typeof x.texto==='string'&&x.texto.trim()&&!x.regraMig){ x.texto=por(x.texto,k); x.regraMig=true; mudou=true; } });
@@ -44240,6 +44273,60 @@ try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v=
   ['⚖️','Advertências e suspensões','Menu → Advertências e suspensões (ou ⚖️ em Internos): escolha a empresa, o colaborador e a medida, escreva a ocorrência (ou deixe linhas para escrever à mão) e sai pronta para assinar, com campo para 2 testemunhas.'],
   ['🖼️','Folha timbrada de cada empresa','⚙️ Folhas timbradas: envie uma imagem ou PDF por empresa e o documento sai nela.'],
   ['📋','Histórico disciplinar','Cada medida ganha número (ADV/SUS), fica no histórico com ✍️ aguardando assinatura / ✅ assinado, e ao escolher a pessoa a tela mostra o que ela já recebeu.']
+]}); }catch(e){}
+</script>
+
+<script>
+/* ===================== v163 · DESCONTO NA MENSAGEM + RECIBO DO ADIANTAMENTO + REGRA EDITÁVEL =====================
+   1) Mensagens de cobrança mostram o valor da nota, o desconto e o valor a receber ({desconto} e {valor_receber}).
+   2) Nota com desconto de adiantamento: botão "💵 Recibo adiant." na linha (abre o Recibo de pagamento, tipo Adiantamento).
+   3) A regra de pagamento vira uma mensagem própria do cadastro: ajusta uma vez e vale em todas. */
+(function(){
+  var KS=['nf_cobranca','nf_cobranca_2','op_cobranca'], BL='➖ Desconto: {desconto}\n✅ *Valor a receber: {valor_receber}*';
+  function por(t){ if(t.indexOf('{desconto}')>=0||t.indexOf('{valor_receber}')>=0) return t;
+    var i=t.indexOf('{valor}'); if(i<0) i=t.indexOf('{descricao}'); if(i<0) return t+'\n\n'+BL;
+    var f=t.indexOf('\n',i); return f<0?t+'\n'+BL:t.slice(0,f)+'\n'+BL+t.slice(f); }
+  try{
+    MSG_PADRAO.regra_pagamento={t:'Regra de pagamento (sábado, domingo e feriado)',onde:'Entra sozinha na cobrança da NF de serviço e no envio do recibo',para:'Prestador / colaborador',ic:'📅',campos:{},texto:NF_REGRA_WA,ex:{}};
+    KS.forEach(function(k){ var m=MSG_PADRAO[k]; if(!m) return; m.campos.desconto='Desconto da nota e do que é (a linha some quando não há desconto)'; m.campos.valor_receber='Valor da nota menos o desconto (some quando não há desconto)';
+      m.texto=por(m.texto); m.ex=m.ex||{}; if(k==='nf_cobranca'){ m.ex.desconto='R$ 500,00 (adiantamento pago em 20/10/2026)'; m.ex.valor_receber='R$ 3.000,00'; } else { m.ex.desconto=''; m.ex.valor_receber=''; } });
+  }catch(e){ console.warn('v163',e); }
+  var _mc=msgCarregar; msgCarregar=function(){ return _mc.apply(this,arguments).then(function(c){
+    var mudou=false; KS.forEach(function(k){ var x=c&&c[k]; if(x&&typeof x.texto==='string'&&x.texto.trim()&&!x.descMig){ x.texto=por(x.texto); x.descMig=true; mudou=true; } });
+    if(mudou) kvGravar2('msgs-whatsapp',c).then(function(){},function(){});
+    return c; }); };
+  try{ if(MSG&&MSG.carregado) msgCarregar(); }catch(e){}
+
+  /* linha da nota: mostra o desconto e o botão do recibo (multa, falta, imposto etc. não têm recibo de adiantamento) */
+  var NAO=/multa|falta|equip|dano|avaria|epi\b|\biss\b|inss|irrf|impost/i;
+  var _al=afLinha; afLinha=function(n,fila){
+    var h=_al.apply(this,arguments), d=n&&nmDesct(n); if(!d) return h;
+    h=h.replace('</small></span><span class="af-v">',' · '+esc('− '+moedaBR(d.v)+' '+(nmDescMot(d)||'desconto'))+'</small></span><span class="af-v">');
+    if(raPode()&&(!NAO.test(d.m)||d.d)) h=h.replace('<button type="button" class="nm-mais"','<button type="button" class="nm2-b ghost sm" title="'+(d.rec?'Recibo '+esc(d.rec)+' do adiantamento: ver, corrigir ou imprimir de novo':'Gerar o recibo do adiantamento que está sendo descontado')+'" onclick="adRecibo(\''+n.id+'\')">💵 Recibo adiant.'+(d.rec?' ✓':'')+'</button><button type="button" class="nm-mais"');
+    return h;
+  };
+})();
+function adRecibo(id){
+  var n=nmNota(id), d=n&&nmDesct(n); if(!d) return;
+  raAbrir(function(){
+    var p=nmPrest(n.colaborador_id)||{}, c=(NM.dados.fixos||{})[p.id]||{}, t=nmTomador(n), pg=nmVencCerto(n)||'', x=nmExtraN(n), M=nomeMes((''+n.mes_referencia).slice(0,7)).toLowerCase();
+    var serv=n.tipo==='cache'?'cachê de '+M:'prestação de serviço de '+M;
+    var ac=parseFloat(n.valor)>0?{rot:serv.charAt(0).toUpperCase()+serv.slice(1),bruto:parseFloat(n.valor),desc:d.v,extra:x?x.v:0,extraM:x?x.m:'',liq:nmLiquido(n),data:pg}:null;
+    var ex=(RA.lista||[]).filter(function(r){ return r.tipo==='adiant'&&r.notaId===id; }).slice(-1)[0];
+    if(ex){ raEditar(ex.num); RA.form.acerto=ac; if(Math.abs(ex.valor-d.v)>=0.01){ RA.form.itens.outro.unit=nmMoeda(d.v); aviso('O desconto da nota mudou para '+moedaBR(d.v)+': confira e salve o recibo de novo.'); } raDesenhar(); return; }
+    var f=RA.form; f.tipo='adiant'; f.itens=raItensVazios(); raAplicaTipo(); f.itens.outro.unit=nmMoeda(d.v); f.itens.outro.desc='Adiantamento';
+    f.notaId=id; f.acerto=ac; f.pjotinha=true; f.pessoa=c.id?'c'+c.id:''; f.nome=(c.nome||p.nome||'').toUpperCase(); f.cpf=raCpfFmt(c.cpf||(soDig(p.doc||'').length===11?p.doc:'')); f.cnpjRec=soDig(p.doc||'').length===14?p.doc:''; f.funcao=c.funcao||'';
+    var e=raEmpresaDe(t.nome)||(t.nome?t:null); if(e){ f.empresa=e.nome; f.cidade=recCidade(e.nome); }
+    f.chave=nmDadosPag(n).pix||''; f.dataPag=d.d||'';
+    f.descricao='Adiantamento do pagamento '+(n.tipo==='cache'?'do ':'da ')+serv; f.abate='pagamento '+(n.tipo==='cache'?'do ':'da ')+serv+(pg?', previsto para '+nm2Br(pg):'');
+    raDesenhar(); var dt=document.querySelector('#raOv input[type=date]'); if(dt){ dt.scrollIntoView({block:'center'}); dt.focus(); }
+    if(!f.dataPag) aviso('Escolha a data em que o adiantamento foi pago.');
+  });
+}
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v163'; })) NOVIDADES.unshift({v:'v163',gestora:true,data:'21/12/2026',itens:[
+  ['➖','Desconto na mensagem de cobrança','Nota com desconto: o WhatsApp mostra o valor da nota, o desconto (com o motivo) e o valor a receber.'],
+  ['💵','Recibo do adiantamento','Na linha da nota com desconto: 💵 Recibo adiant. Escolha o dia em que foi pago e imprima. Também em Internos → Emitir recibo → Adiantamento.'],
+  ['📅','Regra de pagamento editável','Mensagens do WhatsApp → Regra de pagamento: ajuste uma vez e vale nas cobranças e no envio do recibo.']
 ]}); }catch(e){}
 </script>
 
