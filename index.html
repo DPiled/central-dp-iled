@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<meta name="central-versao" content="24/11/2026 · v123b">
-<meta name="central-novidades" content="🧾 eConsignado na Folha de pagamento: lançado junto com FGTS, INSS e IRRF e somado no Custo total. 📤 Previsão da semana para o Financeiro e ✅ Fechar o dia na aba Pagamentos (o que ficar pendente aparece no dia seguinte). 🔐 Permissão nova de valores nas Notas fiscais. 🧹 Faxina: 59 funções antigas que não eram mais usadas saíram do sistema.">
+<meta name="central-versao" content="22/12/2026 · v165">
+<meta name="central-novidades" content="Ajustes no menu, nos totais de pessoas e nos aniversariantes.">
 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -3329,7 +3329,8 @@ function carregarIndicadores(){
     podeVer('folha')?lerTudoTabela('dp_folha','*'):Promise.resolve(null),
     podeVer('custos')?lerTudoTabela('dp_custos','empresa,competencia,valor,descricao'):Promise.resolve(null),
     podeVer('rescisoes')?lerTudoTabela('dp_rescisoes','empresa,desligamento,valor,tipo_desligamento,multa_rescisoria,valor_multa_rescisoria'):Promise.resolve(null),
-    CADASTRO?Promise.resolve(CADASTRO):carregarCadastro().catch(function(){ return null; })
+    CADASTRO?Promise.resolve(CADASTRO):carregarCadastro().catch(function(){ return null; }),
+    socPronto()
   ]).then(function(rs){
     IND.dados={colab:rs[0],freela:rs[1],folha:rs[2],custos:rs[3],resc:rs[4],ferias:null};
     IND.carregando=false; desenharIndicadores();
@@ -3381,6 +3382,7 @@ function desenharIndicadores(){
   var M=IND.mes, fim=fimDoMes(M), mv=indMovMes(cs,M);
   var ativos=cs.filter(function(c){ return ativoNoDia(c,fim); });
   var clt=ativos.filter(function(c){ return equipe(c)==='interna'; }).length, pj=ativos.filter(function(c){ return equipe(c)==='externa'; }).length;
+  var soc=socExtras(ativos,indPassa).length;
   // freelancers escalados no mês (período do cadastro ou de algum evento cruza o mês)
   var nFree=null;
   if(D.freela){
@@ -3406,7 +3408,7 @@ function desenharIndicadores(){
      '<button type="button" class="ind-bt" onclick="carregarIndicadores()">'+icone('nuvem',16)+'Atualizar</button></div>';
   // KPIs
   h+='<div class="ind-kpis">'+
-    '<div class="ind-k dest"><span>Quadro ativo no fim do mês</span><b>'+ativos.length+'</b><small>'+clt+' CLT · '+pj+' PJ'+(ativos.length-clt-pj>0?' · '+(ativos.length-clt-pj)+' sem tipo':'')+'</small></div>'+
+    '<div class="ind-k dest"><span>Quadro ativo no fim do mês</span><b>'+(ativos.length+soc)+'</b><small>'+clt+' CLT · '+pj+' PJ'+socTxt(soc)+(ativos.length-clt-pj>0?' · '+(ativos.length-clt-pj)+' sem tipo':'')+'</small></div>'+
     '<div class="ind-k"><span>Admissões no mês</span><b style="color:#5fe39a">+'+mv.adm+'</b><small>entraram em '+esc(nomeMes(M).toLowerCase())+'</small></div>'+
     '<div class="ind-k"><span>Desligamentos no mês</span><b style="color:#ff8a84">−'+mv.des+'</b><small>saíram em '+esc(nomeMes(M).toLowerCase())+'</small></div>'+
     '<div class="ind-k"><span>Turnover do mês</span><b>'+pct(mv.to)+'</b><small>(admissões + desligamentos) ÷ 2, sobre o quadro médio</small></div>'+
@@ -3417,8 +3419,9 @@ function desenharIndicadores(){
   var linE=Object.keys(porE).map(function(e){ return {n:e,v:porE[e]}; }).sort(function(a,b){ return (b.v[0]+b.v[1]+b.v[2])-(a.v[0]+a.v[1]+a.v[2]); });
   var porU={}; ativos.forEach(function(c){ var u=indUF(c.empresa)||'—'; porU[u]=porU[u]||[0,0,0]; var q=equipe(c); porU[u][q==='interna'?0:(q==='externa'?1:2)]++; });
   var linU=Object.keys(porU).sort().map(function(u){ return {n:u==='—'?'Sem estado':nomeUF(u),v:porU[u]}; });
-  var cores=['#e10600','#2f6fed','#6f7584'];
-  var leg='<div class="ind-leg"><span><i style="background:#e10600"></i>CLT (equipe interna)</span><span><i style="background:#2f6fed"></i>PJ (equipe externa)</span>'+(ativos.length-clt-pj>0?'<span><i style="background:#6f7584"></i>Sem tipo de contrato</span>':'')+'</div>';
+  if(soc){ linE.push({n:'Sócios',v:[0,0,0,soc]}); linU.push({n:'Sócios',v:[0,0,0,soc]}); }
+  var cores=['#e10600','#2f6fed','#6f7584','#ffb020'];
+  var leg='<div class="ind-leg"><span><i style="background:#e10600"></i>CLT (equipe interna)</span><span><i style="background:#2f6fed"></i>PJ (equipe externa)</span>'+(ativos.length-clt-pj>0?'<span><i style="background:#6f7584"></i>Sem tipo de contrato</span>':'')+(soc?'<span><i style="background:#ffb020"></i>Sócios</span>':'')+'</div>';
   h+='<div class="ind-g"><div class="ind-c"><h2>Quadro por empresa</h2><p class="ds">Pessoas ativas em '+esc(fimDoMes(M).split('-').reverse().join('/'))+'.</p>'+(linE.length?hbarras(linE,cores):'<div class="vazio">Ninguém ativo neste filtro.</div>')+leg+'</div>';
   h+='<div class="ind-c"><h2>Quadro por estado</h2><p class="ds">O estado vem do cadastro da empresa (Cadastro geral → Empresas).</p>'+(linU.length?hbarras(linU,cores):'<div class="vazio">Ninguém ativo neste filtro.</div>')+leg+'</div></div>';
   // setores
@@ -3458,7 +3461,7 @@ function desenharIndicadores(){
        '<div class="ind-leg">'+(D.folha?'<span><i style="background:#e10600"></i>Folha (custo total: líquido + gratificação + pensão + FGTS + INSS + IRRF + eConsignado)</span>':'')+(D.custos?'<span><i style="background:#ffb020"></i>Custos adicionais</span>':'')+(D.resc?'<span><i style="background:#2f6fed"></i>Rescisões com multa rescisória (pelo mês do desligamento)</span>':'')+'</div>'+
        '<p class="ind-nota">Soma o que está lançado na Folha de pagamento (com pensão, FGTS, INSS, IRRF e eConsignado), em Custos adicionais e em Rescisões (com multa rescisória). O que não estiver lançado (ex.: guias de um mês ainda em aberto) não entra.</p></div></div>';
   }
-  h+='<p class="ind-nota">Quadro ativo: admitido até o fim do mês e sem desligamento até essa data. Freelancers não entram no quadro nem no turnover.</p>';
+  h+='<p class="ind-nota">Quadro ativo: admitido até o fim do mês e sem desligamento até essa data. Freelancers não entram no quadro nem no turnover.'+(soc?' Sócios entram no total (quem também é CLT ou PJ conta uma vez só), mas não no turnover nem no quadro por setor.':'')+'</p>';
   bx.innerHTML=h;
 }
 
@@ -3858,7 +3861,7 @@ function mesclarSelos(v){
    "📋 Copiar" copia a mensagem pronta com o nome; o texto padrão se ajusta em "✏️ Mensagem". */
 var NIVER={lista:null,mes:'',env:{},msg:null};
 var NIVER_MSG_PADRAO='🎉 Feliz aniversário, {nome}! 🎂\nToda a equipe do Grupo ILED deseja um novo ano cheio de saúde, alegria e conquistas. Parabéns! 🥳';
-function niverKey(c){ return chaveNome(c.nome||'')+'|'+c.nascimento.slice(5,10); }
+function niverKey(c){ if(c.__soc) return 'soc|'+c.__soc+'|'+c.nascimento.slice(5,10); return chaveNome(c.nome||'')+'|'+c.nascimento.slice(5,10); }
 function niverCarregar(mes){
   if(NIVER.mes===mes&&NIVER.msg!==null) return Promise.resolve();
   NIVER.mes=mes;
@@ -3869,7 +3872,8 @@ function niverCarregar(mes){
 }
 function niverDesenhar(cs){
   var bx=el('agNiver'); if(!bx) return;
-  if(cs) NIVER.lista=cs; if(!NIVER.lista){ bx.innerHTML=''; return; }
+  if(cs){ NIVER.lista=cs; if(socPode()) socPronto().then(function(){ if(NIVER.lista===cs){ NIVER.lista=cs.concat(socNiver(cs)); niverDesenhar(); } }); }
+  if(!NIVER.lista){ bx.innerHTML=''; return; }
   var hj=hoje(), mes=hj.slice(0,7), mm=hj.slice(5,7);
   niverCarregar(mes).then(function(){
     var L=NIVER.lista.filter(function(c){ return dataOk(c.nascimento)&&c.nascimento.slice(5,7)===mm&&!(dataOk(c.data_desligamento)&&c.data_desligamento.slice(0,10)<=hj); })
@@ -3882,7 +3886,7 @@ function niverDesenhar(cs){
       var info=e?'✓ mensagem enviada'+(e.por?' por '+esc(e.por):'')+(e.em?' em '+esc(ddmm(e.em)):''):(dd<0?'⚠ mensagem não enviada':(dd===0?'🎉 é hoje! mande a mensagem no grupo':(dd===1?'amanhã':'em '+dd+' dias')));
       var tipo=(''+(c.tipo_contrato||'')).toUpperCase()==='PJ'?'PJ':'';
       return '<li class="nv-i s-'+st+'"><span class="nv-d"><b>'+c.nascimento.slice(8,10)+'</b><small>'+esc(diaSemana(d).slice(0,3).toLowerCase())+'</small></span>'+
-        '<span class="nv-n"><b>'+esc(nomeCurto(c.nome))+'</b><small>'+esc(empresaCanon(c.empresa||'')||c.empresa||'')+(tipo?' · '+tipo:'')+' · '+info+'</small></span>'+
+        '<span class="nv-n"><b>'+esc(nomeCurto(c.nome))+'</b><small>'+(c.__soc?'Sócio(a) · 🔒 só você vê':esc(empresaCanon(c.empresa||'')||c.empresa||''))+(tipo?' · '+tipo:'')+' · '+info+'</small></span>'+
         '<span class="nv-ac"><button type="button" class="nv-cp" title="Copiar a mensagem de parabéns com o nome" onclick="niverCopiar(\''+esc(k).replace(/'/g,"\\'")+'\')">📋 Copiar</button>'+
         '<button type="button" class="nv-ck" title="'+(e?'Desmarcar':'Marcar: mensagem enviada no grupo')+'" onclick="niverMarcar(\''+esc(k).replace(/'/g,"\\'")+'\')">'+(e?'✓':'')+'</button></span></li>';
     }).join('');
@@ -6995,7 +6999,7 @@ function desenharCG(){
        '<button type="button" class="cg-bt pri" onclick="novaEmpresaCG()">'+icone('mais',16)+'Adicionar empresa</button></div>';
     h+='<div class="pc-kpis em-kpis"><div class="pc-k"><span>Empresas ativas</span><b>'+ativas.length+'</b><small>'+(d.empresas.length-ativas.length?(d.empresas.length-ativas.length)+' inativa(s)':'todas ativas')+'</small></div>'+
        Object.keys(porUF).sort().map(function(u){ return '<div class="pc-k"><span>'+esc(u==='—'?'Sem estado':nomeUF(u))+'</span><b>'+porUF[u]+'</b><small>empresa(s)</small></div>'; }).join('')+
-       '<div class="pc-k"><span>Pessoas no grupo</span><b>'+totP+'</b><small>nas empresas ativas</small></div>'+
+       '<div class="pc-k"><span>Pessoas no grupo</span><b id="cgTotP" data-n="'+totP+'">'+totP+'</b><small id="cgTotPs">nas empresas ativas</small></div>'+
        '<div class="pc-k'+(pend?' warn':'')+'"><span>CNPJ a conferir</span><b>'+pend+'</b><small>sem CNPJ ou inválido</small></div></div>';
     h+='<div class="em-grid">'+d.empresas.map(function(e){
       var ok=cnpjValido(e.cnpj), ed=editando(e.id), at=e.ativa!==false;
@@ -7008,7 +7012,7 @@ function desenharCG(){
           '<label>Estado<select onchange="campoCG(\'empresas\',\''+e.id+'\',\'estado\',this.value);desenharCG()"><option value="">—</option>'+Object.keys(UF_NOMES).map(function(u){ return '<option value="'+u+'"'+(u===e.estado?' selected':'')+'>'+nomeUF(u)+'</option>'; }).join('')+'</select></label></div>'
         :'<div class="em-cnpj"><span>'+(e.cnpj?esc(e.cnpj):'<i>sem CNPJ</i>')+'</span>'+(e.cnpj?(ok?'<em class="ok">✓ válido</em>':'<em class="bad">inválido</em>'):'<em class="bad">falta</em>')+'</div>';
       return '<div class="em-card'+(at?'':' off')+(ed?' ed':'')+'" data-id="'+e.id+'">'+cab+corpo+
-        '<div class="em-rod"><span class="em-pes"><b>'+pes('interna')+'</b> internos · <b>'+pes('externa')+'</b> PJ</span>'+acoesCG('empresas',e.id,e.nome)+'</div></div>'; }).join('')+'</div>';
+        '<div class="em-rod"><span class="em-pes"><b>'+pes('interna')+'</b> internos · <b>'+pes('externa')+'</b> PJ<span class="soc-pes"></span></span>'+acoesCG('empresas',e.id,e.nome)+'</div></div>'; }).join('')+'</div>';
     h+='<p class="pc-rod" style="border:0;padding:12px 2px">O <b>estado</b> define qual tabela salarial vale para quem trabalha na empresa. Desligar a chave deixa a empresa fora das listas sem perder o histórico. As mudanças valem nos sistemas depois de <b>Salvar e distribuir</b>.</p>';
   }
   if(a==='cargos'){
@@ -9149,7 +9153,8 @@ function relGerar(){
     podeVer('custos')?lerTudoTabela('dp_custos','empresa,competencia,valor,descricao'):Promise.resolve(null),
     podeNF()?lerTudoTabela('nf_notas','valor,status,tipo,mes_referencia').then(function(l){ return l?l.filter(function(n){ return (''+(n.mes_referencia||'')).slice(0,7)===M; }):null; }):Promise.resolve(null),
     sb.from('dp_demandas').select('*').then(function(r){ return r.error?null:r.data; },function(){ return null; }),
-    sb.from('dp_reunioes').select('*').gte('data',ini).lte('data',fim).then(function(r){ return r.error?null:r.data; },function(){ return null; })
+    sb.from('dp_reunioes').select('*').gte('data',ini).lte('data',fim).then(function(r){ return r.error?null:r.data; },function(){ return null; }),
+    socPronto()
   ]).then(function(rs){
     var col=rs[0]||[], fer=rs[1], res2=rs[2], folha=rs[3], cust=rs[4], nf=rs[5], dem=rs[6], reu=rs[7];
     var h=relHtml(M,{col:col,fer:fer,resc:res2,folha:folha,cust:cust,nf:nf,dem:dem,reu:reu,lanc:lancTot},comValores,nota);
@@ -9164,6 +9169,7 @@ function relHtml(M,D,comValores,nota){
   var col=D.col.filter(function(c){ return c.nome; }), emp=function(c){ return empresaCanon(c.empresa||'')||c.empresa||'Sem empresa'; };
   var ativosFim=col.filter(function(c){ return ativoNoDia(c,fim)&&equipe(c); }), ativosIni=col.filter(function(c){ return ativoNoDia(c,antes)&&equipe(c); });
   var adm=col.filter(function(c){ return dataOk(c.admissao)&&c.admissao.slice(0,7)===M; }), des=col.filter(function(c){ return dataOk(c.data_desligamento)&&c.data_desligamento.slice(0,7)===M; });
+  var soc=socExtras(ativosFim).length;
   var med=(ativosIni.length+ativosFim.length)/2, to=med?((adm.length+des.length)/2)/med*100:0;
   var porEmp={}; var add=function(e,k,v){ porEmp[e]=porEmp[e]||{clt:0,pj:0,adm:0,des:0,folha:0,custos:0,resc:0,ferias:0,va:0,vt:0}; porEmp[e][k]+=v; };
   ativosFim.forEach(function(c){ add(emp(c),equipe(c)==='externa'?'pj':'clt',1); });
@@ -9195,13 +9201,14 @@ function relHtml(M,D,comValores,nota){
     'section{page-break-inside:avoid}';
   var h='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Relatório DP '+esc(nomeMes(M))+'</title><style>'+css+'</style></head><body><div class="faixa"></div>'+
     '<div class="cab"><div><h1>Relatório mensal do Departamento Pessoal</h1><p>Grupo ILED · '+esc(nomeMes(M))+' · gerado em '+esc(new Date().toLocaleDateString('pt-BR'))+' por '+esc((EU&&EU.nome)||'')+'</p></div>'+(logo?'<img src="'+logo+'" alt="ILED">':'')+'</div>';
-  h+='<div class="kpis"><div><span>Pessoas ativas</span><b>'+ativosFim.length+'</b><small>'+(tot.clt||0)+' CLT · '+(tot.pj||0)+' PJ</small></div><div><span>Admissões</span><b>'+adm.length+'</b></div><div><span>Desligamentos</span><b>'+des.length+'</b></div>'+
+  h+='<div class="kpis"><div><span>Pessoas ativas</span><b>'+(ativosFim.length+soc)+'</b><small>'+(tot.clt||0)+' CLT · '+(tot.pj||0)+' PJ'+socTxt(soc)+'</small></div><div><span>Admissões</span><b>'+adm.length+'</b></div><div><span>Desligamentos</span><b>'+des.length+'</b></div>'+
     '<div><span>Turnover</span><b>'+pct(to)+'</b><small>média do mês</small></div><div><span>Demandas concluídas</span><b>'+concl.length+'</b><small>'+abertas.length+' em aberto</small></div>'+
     (comValores?'<div><span>Custo do mês</span><b style="font-size:13px">'+R(custoMes)+'</b><small>itens lançados no sistema</small></div>':'<div><span>Férias no mês</span><b>'+ferM.length+'</b></div>')+'</div>';
   if(nota) h+='<section><h2>✍️ Destaques da gestão</h2><div class="nota">'+esc(nota)+'</div></section>';
   h+='<section><h2>👥 Quadro de pessoal por empresa <small>no último dia do mês</small></h2><table><thead><tr><th>Empresa</th><th class="r">CLT</th><th class="r">PJ</th><th class="r">Total</th><th class="r">Admissões</th><th class="r">Desligamentos</th></tr></thead><tbody>'+
     emps.map(function(e){ var x=porEmp[e]; return '<tr><td>'+esc(e)+'</td><td class="r">'+x.clt+'</td><td class="r">'+x.pj+'</td><td class="r"><b>'+(x.clt+x.pj)+'</b></td><td class="r">'+(x.adm||'—')+'</td><td class="r">'+(x.des||'—')+'</td></tr>'; }).join('')+
-    '<tr class="t"><td>Total</td><td class="r">'+(tot.clt||0)+'</td><td class="r">'+(tot.pj||0)+'</td><td class="r">'+ativosFim.length+'</td><td class="r">'+adm.length+'</td><td class="r">'+des.length+'</td></tr></tbody></table></section>';
+    (soc?'<tr><td>Sócios</td><td class="r">—</td><td class="r">—</td><td class="r"><b>'+soc+'</b></td><td class="r">—</td><td class="r">—</td></tr>':'')+
+    '<tr class="t"><td>Total</td><td class="r">'+(tot.clt||0)+'</td><td class="r">'+(tot.pj||0)+'</td><td class="r">'+(ativosFim.length+soc)+'</td><td class="r">'+adm.length+'</td><td class="r">'+des.length+'</td></tr></tbody></table></section>';
   h+='<section class="duas"><div><h2>🟢 Admissões <small>'+adm.length+'</small></h2>'+(adm.length?'<table><tbody>'+adm.sort(function(a,b){ return (a.admissao||'').localeCompare(b.admissao||''); }).map(function(c){ return '<tr><td><b>'+esc(c.nome)+'</b><br><span class="mut">'+esc([c.funcao,emp(c)].filter(Boolean).join(' · '))+'</span></td><td class="r">'+esc(fmtData(c.admissao))+'</td></tr>'; }).join('')+'</tbody></table>':'<p class="mut">Nenhuma admissão no mês.</p>')+'</div>'+
     '<div><h2>🔴 Desligamentos <small>'+des.length+'</small></h2>'+(des.length?'<table><tbody>'+des.sort(function(a,b){ return (a.data_desligamento||'').localeCompare(b.data_desligamento||''); }).map(function(c){ var r=rescM.find(function(x){ return chaveNome(x.colaborador||'')===chaveNome(c.nome); }); return '<tr><td><b>'+esc(c.nome)+'</b><br><span class="mut">'+esc([c.funcao,emp(c),r&&r.tipo_desligamento].filter(Boolean).join(' · '))+'</span></td><td class="r">'+esc(fmtData(c.data_desligamento))+'</td></tr>'; }).join('')+'</tbody></table>':'<p class="mut">Nenhum desligamento no mês.</p>')+'</div></section>';
   if(comValores){
@@ -11274,7 +11281,7 @@ function relDados2(P){
     lerTudoTabela('dp_folha','*'),
     lerTudoTabela('dp_custos','empresa,competencia,valor'),
     lerTudoTabela('nf_notas','valor,mes_referencia'),
-    lerDem, radar
+    lerDem, radar, socPronto()
   ]).then(function(r){ if(res) res.textContent=''; return {col:(r[0]||[]).filter(function(c){ return c.nome; }),fer:r[1]||[],resc:r[2]||[],folha:r[3]||[],cust:r[4]||[],nf:r[5]||[],dem:(r[6]||[]).filter(function(d){ return d.tipo!=='anotacao'; })}; });
 }
 function relEntre(d,a,b){ d=(''+(d||'')).slice(0,10); return !!d&&d>=a&&d<=b; }
@@ -11284,7 +11291,8 @@ function relMetricas(D,a,b,mes){
   var adm=D.col.filter(function(c){ return relEntre(c.admissao,a,b); }), des=D.col.filter(function(c){ return relEntre(c.data_desligamento,a,b); });
   var med=(ativos.length+ant.length)/2, to=med?((adm.length+des.length)/2)/med*100:0;
   var resc=D.resc.filter(function(r){ return relEntre(r.desligamento,a,b); });
-  var o={ativos:ativos.length,clt:ativos.filter(function(c){ return equipe(c)==='interna'; }).length,pj:ativos.filter(function(c){ return equipe(c)==='externa'; }).length,adm:adm,des:des,to:to,resc:resc,
+  var soc=socExtras(ativos).length;
+  var o={ativos:ativos.length+soc,soc:soc,clt:ativos.filter(function(c){ return equipe(c)==='interna'; }).length,pj:ativos.filter(function(c){ return equipe(c)==='externa'; }).length,adm:adm,des:des,to:to,resc:resc,
     rescV:resc.reduce(function(s,r){ return s+indRescTotal(r); },0),
     concl:D.dem.filter(function(d){ return d.status==='concluida'&&relEntre(d.concluido_em,a,b); }),
     abertas:D.dem.filter(function(d){ return d.status!=='concluida'; }), porEmp:{}};
@@ -11333,7 +11341,7 @@ function relTexto(X){
   L.push('*'+(X.t==='semanal'?'Resumo semanal':'Resumo mensal')+' do DP/RH - Grupo ILED*'); L.push(X.P.nome); L.push('');
   if(X.nota.length){ L.push('*PRECISO DA SUA DECISÃO:*'); X.nota.forEach(function(x){ L.push('> '+x); }); L.push(''); }
   L.push('*NÚMEROS '+(X.t==='semanal'?'DA SEMANA':'DO MÊS')+'*');
-  L.push('- Pessoas ativas: '+M.ativos+' ('+M.clt+' CLT, '+M.pj+' PJ)');
+  L.push('- Pessoas ativas: '+M.ativos+' ('+M.clt+' CLT, '+M.pj+' PJ'+socTxt(M.soc,', ')+')');
   L.push('- Admissões: '+M.adm.length+' | Desligamentos: '+M.des.length+(X.t==='mensal'?' | Turnover: '+pct(M.to):''));
   if(X.t==='mensal'&&X.valores&&M.custo) L.push('- Custo do mês nos sistemas: '+moedaBR(M.custo)+(A.custo&&A.folhaN?' (mês anterior: '+moedaBR(A.custo)+')':''));
   if(X.t==='mensal'&&X.valores&&M.fc&&M.fc.t.n){ var vv=A.fc&&A.fc.t.custo&&!M.fc.falta.length?flCustoVar(M.fc.t.custo,A.fc.t.custo):'';
@@ -11369,7 +11377,7 @@ function relPdfHtml(X){
   var h='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>DP ILED · '+esc(X.P.nome)+'</title><style>'+css+'</style></head><body><div class="fx"></div>'+
     '<div class="cab"><div><h1>'+(sem?'Resumo semanal':'Resumo mensal')+' do DP/RH</h1><p>Grupo ILED · '+esc(X.P.nome)+' · '+esc((EU&&EU.nome)||'')+'</p></div>'+(logo?'<img src="'+logo+'" alt="ILED">':'')+'</div>';
   if(X.nota.length) h+='<div class="dec"><b>✋ PRECISO DA SUA DECISÃO</b><ul>'+X.nota.map(function(x){ return '<li>'+esc(x)+'</li>'; }).join('')+'</ul></div>';
-  h+='<div class="ks">'+k('Pessoas ativas',M.ativos,relDelta(M.ativos,A.ativos),M.clt+' CLT · '+M.pj+' PJ')+k('Admissões',M.adm.length,relDelta(M.adm.length,A.adm.length))+k('Desligamentos',M.des.length,relDelta(M.des.length,A.des.length,true))+
+  h+='<div class="ks">'+k('Pessoas ativas',M.ativos,relDelta(M.ativos,A.ativos),M.clt+' CLT · '+M.pj+' PJ'+socTxt(M.soc))+k('Admissões',M.adm.length,relDelta(M.adm.length,A.adm.length))+k('Desligamentos',M.des.length,relDelta(M.des.length,A.des.length,true))+
     (sem?k('De férias hoje',X.ferHoje.length,null,'volta programada no sistema'):k('Turnover',pct(M.to),relDelta(Math.round(M.to*10)/10,Math.round(A.to*10)/10,true),'referência: até 3%'))+'</div>';
   if(!sem&&X.valores&&M.fc&&M.fc.t.n) h+='<h2>💰 Custo total da folha · '+esc(nomeMes(M.fc.M).toLowerCase())+'</h2>'+flCustoTabela(M.fc,A.fc);
   if(!sem&&X.valores&&M.custo) h+='<div class="ks" style="grid-template-columns:repeat(2,1fr)">'+k('Custo do mês nos sistemas',R(M.custo),null,A.custo&&A.folhaN?'mês anterior: '+R(A.custo):(M.folhaN?'':'folha do mês ainda não lançada'))+k('Rescisões no mês',M.resc.length+' · '+R(M.rescV),null,'valor somado das rescisões com desligamento no mês')+'</div>';
@@ -33301,11 +33309,12 @@ function dirRelGerar(M,comValor,comNomes){
   var ini=M+'-01', fim=nmUltimoDia(M), dentro=function(d){ d=(''+(d||'')).slice(0,10); return d&&d>=ini&&d<=fim; };
   Promise.all([sb.from('dp_colaboradores').select('*'),sb.from('dp_ferias').select('*'),sb.from('dp_rescisoes').select('*'),
     sb.from('nf_notas').select('tipo,status,valor,mes_referencia').eq('mes_referencia',M),sb.from('nf_ordens_pagamento').select('total').eq('mes_referencia',M),
-    sb.from('dp_freelancers').select('id'),sb.from('dp_folha').select('*')]).then(function(rs){
+    sb.from('dp_freelancers').select('id'),sb.from('dp_folha').select('*'),socPronto()]).then(function(rs){
     var C=(rs[0].data||[]), Fe=(rs[1].data||[]), Re=(rs[2].data||[]), N=(rs[3].data||[]), O=(rs[4].data||[]), FL=(rs[5].data||[]), FO=(rs[6]&&rs[6].data)||[];
     var fcM=flCustoMes(FO,M), fcA=flCustoMes(FO,nmSomaMes(M,-1));
     var ativo=function(c,dia){ var a=(''+(c.admissao||'')).slice(0,10), d=(''+(c.data_desligamento||'')).slice(0,10); return (!a||a<=dia)&&(!d||d>dia); };
     var atFim=C.filter(function(c){ return ativo(c,fim); }), atIni=C.filter(function(c){ return ativo(c,somaDias(ini,-1)); });
+    var soc=socExtras(atFim).length;
     var adm=C.filter(function(c){ return dentro(c.admissao); }), des=C.filter(function(c){ return dentro(c.data_desligamento); });
     var porEmp={}; atFim.forEach(function(c){ var k=(c.empresa||'Sem empresa').toUpperCase(), x=porEmp[k]=porEmp[k]||{clt:0,pj:0}; if(equipe(c)==='externa') x.pj++; else x.clt++; });
     var fer=Fe.filter(function(f){ return dentro(f.inicio)||(f.inicio&&f.fim&&(''+f.inicio)<=fim&&(''+f.fim)>=ini); });
@@ -33328,11 +33337,12 @@ function dirRelGerar(M,comValor,comNomes){
       '.ck{list-style:none;margin:0;padding:0}.ck li{padding:3px 0;font-size:11px}.ok{color:#14713d}.no{color:#b3261e}.urg li{margin:0 0 3px}'+
       '.rod{position:fixed;bottom:10px;left:30px;right:30px;font-size:8.5px;color:#999;display:flex;justify-content:space-between}'+
       '</style></head><body><div class="top"><img src="'+NM_LOGO+'" alt="ILED"><div><h1>Relatório do Departamento Pessoal · '+e(nomeMes(M))+'</h1><p>Grupo ILED · resumo para a Diretoria</p></div><div class="dir">Emitido em '+e(new Date().toLocaleDateString('pt-BR'))+'<br>por '+e((EU&&EU.nome)||'')+'</div></div><div class="cx">'+
-      '<h2>Quadro de pessoal</h2><div class="ks">'+k('Ativos no fim do mês',atFim.length,atFim.filter(function(c){ return equipe(c)!=='externa'; }).length+' CLT · '+atFim.filter(function(c){ return equipe(c)==='externa'; }).length+' PJ · '+FL.length+' freelancers cadastrados','')+
+      '<h2>Quadro de pessoal</h2><div class="ks">'+k('Ativos no fim do mês',atFim.length+soc,atFim.filter(function(c){ return equipe(c)!=='externa'; }).length+' CLT · '+atFim.filter(function(c){ return equipe(c)==='externa'; }).length+' PJ'+socTxt(soc)+' · '+FL.length+' freelancers cadastrados','')+
         k('Admissões',adm.length,'no mês','vd')+k('Desligamentos',des.length,'no mês','vm')+k('Rotatividade',String(turnover).replace('.',',')+'%','(admissões + desligamentos) ÷ 2 ÷ ativos no início','am')+'</div>'+
       '<div class="g2" style="margin-top:10px"><div class="box"><b>✅ Admissões ('+adm.length+')</b>'+nm(adm,function(c){ return c.nome+' ('+(c.funcao||'')+')'; })+'</div><div class="box"><b>🚪 Desligamentos ('+des.length+')</b>'+nm(des,function(c){ return c.nome; })+'</div></div>'+
       '<h2>Por empresa</h2><table><thead><tr><th>Empresa</th><th class="r">CLT</th><th class="r">PJ</th><th class="r">Total</th></tr></thead><tbody>'+Object.keys(porEmp).sort().map(function(x){ var y=porEmp[x]; return '<tr><td>'+e(x)+'</td><td class="r">'+y.clt+'</td><td class="r">'+y.pj+'</td><td class="r">'+(y.clt+y.pj)+'</td></tr>'; }).join('')+
-        '<tr class="tot"><td>Total</td><td class="r">'+atFim.filter(function(c){ return equipe(c)!=='externa'; }).length+'</td><td class="r">'+atFim.filter(function(c){ return equipe(c)==='externa'; }).length+'</td><td class="r">'+atFim.length+'</td></tr></tbody></table>'+
+        (soc?'<tr><td>SÓCIOS</td><td class="r">—</td><td class="r">—</td><td class="r">'+soc+'</td></tr>':'')+
+        '<tr class="tot"><td>Total</td><td class="r">'+atFim.filter(function(c){ return equipe(c)!=='externa'; }).length+'</td><td class="r">'+atFim.filter(function(c){ return equipe(c)==='externa'; }).length+'</td><td class="r">'+(atFim.length+soc)+'</td></tr></tbody></table>'+
       (comValor&&fcM.t.n?'<h2>Custo total da folha</h2>'+flCustoTabela(fcM,fcA):(comValor?'<h2>Custo total da folha</h2><div class="box">A folha de '+e(nomeMes(M).toLowerCase())+' ainda não foi lançada na Folha de pagamento.</div>':''))+
       '<h2>Férias e rescisões</h2><div class="g2"><div class="box"><b>🏖 Férias no mês: '+fer.length+'</b> · '+R(vFer)+nm(fer,function(f){ return (f.colaborador||'')+' ('+nm2Br(f.inicio).slice(0,5)+'–'+nm2Br(f.fim).slice(0,5)+')'; })+'</div>'+
         '<div class="box"><b>📄 Rescisões no mês: '+res.length+'</b> · '+R(vRes)+nm(res,function(r){ return r.colaborador||''; })+'</div></div>'+
@@ -44134,7 +44144,7 @@ function dscGerar(){
     return kvSalvar('disciplinar',l);
   }).then(function(){
     try{ sb.from('dp_logs').insert({id:cxUUID(),tabela:'disciplinar',registro_id:r.num,colaborador:r.nome,campo:ed?'editou':(susp?'suspensão':'advertência'),valor_antigo:'',valor_novo:r.num+(susp?' · '+r.dias+' dia(s)':''),usuario:(EU&&EU.nome)||'',quando:new Date().toISOString()}).then(function(){},function(){}); }catch(x){}
-    aviso((ed?'✓ '+r.num+' corrigida.':'✓ '+r.num+' gerada.')+(susp?' Lembre de lançar os '+r.dias+' dia(s) de suspensão no Onvio (desconto + DSR).':' Guarde a via assinada na pasta do colaborador.'));
+    aviso((ed?'✓ '+r.num+' corrigida.':'✓ '+r.num+' gerada.')+(susp?' Lembre de lançar os '+r.dias+' dia(s) de suspensão no Tirvu: o desconto vem de lá.':' Guarde a via assinada na pasta do colaborador.'));
     dscNovo(true); DSC.aba='hist'; dscDesenhar();
   }).catch(function(x){ try{ w.close(); }catch(e){} aviso(x==='sumiu'?'Não achei esse registro no histórico. Abra de novo.':'Não consegui registrar agora. Verifique a internet e tente de novo.',true); });
 }
@@ -44270,7 +44280,7 @@ function dscTimbTeste(i){ var e=raEmpresas()[i]; if(!e) return; var w=window.ope
     return h.replace('<div class="cx-acoes">','<div class="cx-acoes"><button type="button" class="ind-bt" onclick="dscAbrir()" title="Advertências e suspensões">⚖️ Advertência / suspensão</button>'); }; }
 })();
 try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v162'; })) NOVIDADES.unshift({v:'v162',data:'18/12/2026',itens:[
-  ['⚖️','Advertências e suspensões','Menu → Advertências e suspensões (ou ⚖️ em Internos): escolha a empresa, o colaborador e a medida, escreva a ocorrência (ou deixe linhas para escrever à mão) e sai pronta para assinar, com campo para 2 testemunhas.'],
+  ['⚖️','Advertências e suspensões','Menu → Advertências e suspensões: escolha a empresa, o colaborador e a medida, escreva a ocorrência (ou deixe linhas para escrever à mão) e sai pronta para assinar, com campo para 2 testemunhas.'],
   ['🖼️','Folha timbrada de cada empresa','⚙️ Folhas timbradas: envie uma imagem ou PDF por empresa e o documento sai nela.'],
   ['📋','Histórico disciplinar','Cada medida ganha número (ADV/SUS), fica no histórico com ✍️ aguardando assinatura / ✅ assinado, e ao escolher a pessoa a tela mostra o que ela já recebeu.']
 ]}); }catch(e){}
@@ -44327,6 +44337,183 @@ try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v=
   ['➖','Desconto na mensagem de cobrança','Nota com desconto: o WhatsApp mostra o valor da nota, o desconto (com o motivo) e o valor a receber.'],
   ['💵','Recibo do adiantamento','Na linha da nota com desconto: 💵 Recibo adiant. Escolha o dia em que foi pago e imprima. Também em Internos → Emitir recibo → Adiantamento.'],
   ['📅','Regra de pagamento editável','Mensagens do WhatsApp → Regra de pagamento: ajuste uma vez e vale nas cobranças e no envio do recibo.']
+]}); }catch(e){}
+</script>
+
+
+<script>
+/* ===================== v164 · 👥 SÓCIOS DAS EMPRESAS + MENOS REPETIÇÃO EM INTERNOS =====================
+   • Cadastro geral → Empresas → 👥 Sócios: nome completo, CPF, nascimento, e-mail e telefone, com botão de copiar.
+   • Cada sócio é cadastrado uma vez só e marcado nas empresas de que participa (coluna "empresas" = ids).
+   • Tabela dp_socios (SOCIOS_DAS_EMPRESAS.sql), protegida no banco: só a gestora lê e grava.
+   • Internos: saiu o botão ⚖️ (já está no menu) e "Segurança" virou "ASO e NRs". */
+var SOC={l:null,erro:'',semTabela:false,emp:'',ed:null,pedindo:null};
+function socPode(){ return !!(EU&&EU.master); }
+function socCarregar(){
+  if(SOC.pedindo) return SOC.pedindo;
+  SOC.pedindo=sb.from('dp_socios').select('*').then(function(r){
+    SOC.pedindo=null;
+    if(r.error){ var m=(r.error.message||'')+' '+(r.error.code||''); SOC.semTabela=/does not exist|42P01|PGRST205|schema cache/i.test(m); SOC.erro=SOC.semTabela?'':'Não consegui ler os sócios agora. Verifique a internet e tente de novo.'; SOC.l=null; }
+    else { SOC.l=r.data||[]; SOC.erro=''; SOC.semTabela=false; }
+  },function(){ SOC.pedindo=null; SOC.l=null; SOC.erro='Não consegui ler os sócios agora. Verifique a internet e tente de novo.'; });
+  return SOC.pedindo;
+}
+function socEmps(s){ return Array.isArray(s.empresas)?s.empresas:[]; }
+function socDa(id){ return (SOC.l||[]).filter(function(s){ return socEmps(s).indexOf(id)>=0; }).sort(function(a,b){ return (a.nome||'').localeCompare(b.nome||'','pt-BR'); }); }
+function socEmpresas(){ return ((CG_EDIT&&CG_EDIT.empresas)||(CADASTRO&&CADASTRO.empresas)||[]).filter(function(e){ return (e.nome||'').trim(); }); }
+function socCpfOk(v){ var c=soDig(v||''); if(c.length!==11||/^(\d)\1+$/.test(c)) return false;
+  for(var t=9;t<11;t++){ var s=0; for(var i=0;i<t;i++) s+=(+c[i])*(t+1-i); if((s*10%11)%10!==+c[t]) return false; } return true; }
+function socMascCpf(v){ v=soDig(v).slice(0,11); return v.replace(/^(\d{3})(\d)/,'$1.$2').replace(/^(\d{3}\.\d{3})(\d)/,'$1.$2').replace(/^(\d{3}\.\d{3}\.\d{3})(\d)/,'$1-$2'); }
+function socMascTel(v){ v=soDig(v).slice(0,11); if(v.length<3) return v; var n=v.slice(2), c=v.length>10?5:4; return '('+v.slice(0,2)+') '+(n.length>c?n.slice(0,c)+'-'+n.slice(c):n); }
+function socDados(s){ return [['Nome completo',s.nome],['CPF',s.cpf?socMascCpf(s.cpf):''],['Nascimento',s.nascimento?fmtData((''+s.nascimento).slice(0,10)):''],['E-mail',s.email],['Telefone',s.telefone?socMascTel(s.telefone):'']]; }
+function socTexto(s){ return socDados(s).filter(function(x){ return x[1]; }).map(function(x){ return x[0]+': '+x[1]; }).join('\n'); }
+function socAchar(id){ return (SOC.l||[]).find(function(s){ return s.id===id; }); }
+function socFechar(){ var o=el('socOv'); if(o) o.classList.remove('on'); }
+
+function socAbrir(empId){
+  if(!socPode()){ aviso('🔒 Os dados dos sócios ficam só com a gestora.',true); return; }
+  SOC.emp=empId; SOC.ed=null; modal2('socOv','<div class="imp-box"><p class="vazio">Carregando…</p></div>');
+  socCarregar().then(function(){ socDesenhar(); });
+}
+function socNovo(){ SOC.ed={id:'',nome:'',cpf:'',nascimento:'',email:'',telefone:'',empresas:[SOC.emp]}; socDesenhar(); var i=el('soc_nome'); if(i) i.focus(); }
+function socEditar(id){ var s=socAchar(id); if(!s) return; SOC.ed=Object.assign({},s,{empresas:socEmps(s).slice(),nascimento:(''+(s.nascimento||'')).slice(0,10),cpf:socMascCpf(s.cpf||''),telefone:socMascTel(s.telefone||'')}); socDesenhar(); }
+function socEmpMarcar(id,on){ var l=SOC.ed.empresas.filter(function(x){ return x!==id; }); if(on) l.push(id); SOC.ed.empresas=l; }
+function socDesenhar(){
+  var e=empdEmp(SOC.emp)||{}, f=SOC.ed;
+  var h='<div class="imp-box soc-box" role="dialog" aria-label="Sócios"><div class="imp-cab"><div><h2>👥 Sócios · '+esc(e.nome||'Empresa')+'</h2><p>🔒 Só você vê.</p></div><button type="button" class="nm-b" aria-label="Fechar" onclick="socFechar()">✕</button></div>';
+  if(SOC.semTabela) h+='<div class="dm-err"><b>Falta criar a tabela dos sócios no banco (uma vez só).</b> No Supabase → SQL Editor → New query, cole o arquivo <b>SOCIOS_DAS_EMPRESAS.sql</b>, clique em Run e abra esta janela de novo.</div>';
+  else if(SOC.erro) h+='<div class="dm-err"><b>'+esc(SOC.erro)+'</b> <button type="button" class="nm-b" onclick="socAbrir(SOC.emp)">Tentar de novo</button></div>';
+  else if(f){
+    var c=function(k,rot,at,larg){ return '<label class="empd-f'+(larg?' largo':'')+'"><span>'+rot+'</span><div class="empd-in"><input id="soc_'+k+'" value="'+esc(f[k]||'')+'" oninput="'+(at.masc?'this.value='+at.masc+'(this.value);':'')+'SOC.ed.'+k+'=this.value" '+(at.x||'')+'></div></label>'; };
+    h+='<div class="empd-grid">'+c('nome','Nome completo *',{x:'autocomplete="off"'},true)+
+      c('cpf','CPF',{masc:'socMascCpf',x:'inputmode="numeric" placeholder="000.000.000-00" autocomplete="off"'})+c('nascimento','Data de nascimento',{x:'type="date"'})+
+      c('email','E-mail',{x:'type="email" autocomplete="off"'})+c('telefone','Telefone',{masc:'socMascTel',x:'inputmode="tel" placeholder="(61) 00000-0000" autocomplete="off"'})+'</div>'+
+      '<div class="soc-em"><span>Sócio em:</span>'+socEmpresas().map(function(x){ return '<label><input type="checkbox"'+(f.empresas.indexOf(x.id)>=0?' checked':'')+' onchange="socEmpMarcar(\''+esc(x.id)+'\',this.checked)"> '+esc(x.nome)+'</label>'; }).join('')+'</div>'+
+      '<div class="imp-rod">'+(f.id?'<button type="button" class="nm-b soc-del" onclick="socExcluir()">Excluir sócio</button>':'')+'<span></span><button type="button" class="nm-b" onclick="SOC.ed=null;socDesenhar()">Cancelar</button><button type="button" class="nm-b pri" id="socSalvarBt" onclick="socSalvar()">💾 Salvar</button></div>';
+  } else {
+    var l=socDa(SOC.emp), outros=(SOC.l||[]).filter(function(s){ return l.indexOf(s)<0; });
+    h+=l.length?l.map(function(s){
+      return '<div class="soc-c"><div class="soc-t"><b>'+esc(s.nome)+'</b><span><button type="button" class="nm-b" onclick="empdCopiar(socTexto(socAchar(\''+s.id+'\')))">📋 Copiar tudo</button><button type="button" class="nm-b" onclick="socEditar(\''+s.id+'\')">✎ Editar</button></span></div><div class="soc-g">'+
+        socDados(s).slice(1).map(function(x){ return '<div><small>'+x[0]+'</small>'+(x[1]?'<button type="button" title="Copiar" data-v="'+esc(x[1])+'" onclick="empdCopiar(this.dataset.v)">'+esc(x[1])+' <i>📋</i></button>':'<em>não informado</em>')+'</div>'; }).join('')+'</div></div>'; }).join('')
+      :'<div class="dm-vazio">Nenhum sócio cadastrado nesta empresa ainda.</div>';
+    if(outros.length) h+='<div class="soc-em"><span>Já cadastrado em outra empresa? Toque para incluir aqui:</span>'+outros.map(function(s){ return '<button type="button" class="nm-b" onclick="socIncluir(\''+s.id+'\')">+ '+esc(s.nome)+'</button>'; }).join('')+'</div>';
+    h+='<div class="imp-rod"><span></span><button type="button" class="nm-b pri" onclick="socNovo()">+ Novo sócio</button></div>';
+  }
+  modal2('socOv',h+'</div>');
+}
+/* confere se gravou mesmo (o banco devolve a linha); só então atualiza a tela */
+function socGravar(reg,id,ok){
+  reg.atualizado_em=new Date().toISOString(); reg.atualizado_por=(EU&&EU.nome)||'';
+  var q=id?sb.from('dp_socios').update(reg).eq('id',id):sb.from('dp_socios').insert(reg);
+  return q.select().then(function(r){
+    if(r.error) throw r.error; if(!r.data||!r.data.length) throw {message:'sem permissão no banco'};
+    SOC.l=(SOC.l||[]).filter(function(s){ return s.id!==r.data[0].id; }).concat(r.data[0]); SOC.ed=null; socDesenhar(); socPintar(); socMudou(); aviso(ok);
+  }).catch(function(e){ var b=el('socSalvarBt'); if(b) b.disabled=false; var m=(e&&e.message)||''; aviso(/duplicate|23505/i.test(m+((e&&e.code)||''))?'Este CPF já está cadastrado em outro sócio.':'Não salvou: '+(m||'verifique a internet').slice(0,100),true); });
+}
+function socSalvar(){
+  var f=SOC.ed; if(!f) return; var nome=(f.nome||'').trim().replace(/\s+/g,' ').toUpperCase(), cpf=soDig(f.cpf||''), tel=soDig(f.telefone||''), mail=(f.email||'').trim().toLowerCase();
+  var foco=function(k,t){ aviso(t,true); var i=el('soc_'+k); if(i) i.focus(); };
+  if(nome.indexOf(' ')<0) return foco('nome','Escreva o nome completo do sócio.');
+  if(cpf&&!socCpfOk(cpf)) return foco('cpf','CPF inválido. Confira os números.');
+  if(cpf){ var rep=(SOC.l||[]).find(function(s){ return s.id!==f.id&&soDig(s.cpf||'')===cpf; }); if(rep) return foco('cpf','Este CPF já é de '+rep.nome+'. Cancele e toque no nome dele para incluir nesta empresa.'); }
+  if(f.nascimento&&(!dataOk(f.nascimento)||f.nascimento>hoje()||f.nascimento<'1900-01-01')) return foco('nascimento','Confira a data de nascimento.');
+  if(mail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) return foco('email','Confira o e-mail.');
+  if(tel&&tel.length<10) return foco('telefone','Telefone incompleto: coloque o DDD.');
+  if(!f.empresas.length){ aviso('Marque pelo menos uma empresa.',true); return; }
+  var b=el('socSalvarBt'); if(b) b.disabled=true;
+  socGravar({nome:nome,cpf:cpf||null,nascimento:f.nascimento||null,email:mail||null,telefone:tel||null,empresas:f.empresas},f.id,'✓ Sócio salvo.');
+}
+function socIncluir(id){ var s=socAchar(id); if(s) socGravar({empresas:socEmps(s).concat([SOC.emp])},id,'✓ '+s.nome+' incluído nesta empresa.'); }
+function socExcluir(){
+  var f=SOC.ed; if(!f||!f.id) return;
+  dialogo('Excluir '+f.nome+' de todas as empresas?\n\nPara tirar só de uma empresa, desmarque a empresa e salve.',{sim:function(){
+    sb.from('dp_socios').delete().eq('id',f.id).select().then(function(r){ if(r.error) throw r.error; if(!r.data||!r.data.length) throw {message:'sem permissão no banco'};
+      SOC.l=(SOC.l||[]).filter(function(s){ return s.id!==f.id; }); SOC.ed=null; socDesenhar(); socPintar(); socMudou(); aviso('Sócio excluído.');
+    }).catch(function(e){ aviso('Não excluiu: '+((e&&e.message)||'verifique a internet').slice(0,100),true); }); }});
+}
+/* botão no cartão de cada empresa */
+function socPintar(){ try{
+  if(!socPode()||CG_ABA!=='empresas') return;
+  document.querySelectorAll('#cgApp .em-card[data-id]').forEach(function(c){
+    var bx=c.querySelector('.em-dbt'); if(!bx) return; var id=c.getAttribute('data-id'), b=bx.querySelector('.soc-bt');
+    if(!b){ b=document.createElement('button'); b.type='button'; b.className='soc-bt'; b.onclick=function(){ socAbrir(id); }; bx.insertBefore(b,bx.children[1]||null); }
+    var n=SOC.l?socDa(id).length:0; b.textContent='👥 Sócios'+(n?' ('+n+')':'');
+    var ps=c.querySelector('.soc-pes'), ex=SOC.l?socSoNaEmpresa(id):0; if(ps) ps.innerHTML=ex?' · <b>'+ex+'</b> '+(ex>1?'sócios':'sócio'):'';
+  });
+  var tp=el('cgTotP'); if(tp&&SOC.l&&CG_PESSOAS){ var at=CG_EDIT.empresas.filter(function(e){ return e.ativa!==false; }).map(function(e){ return chaveNome(e.nome); }), hj=hoje(),
+    x=socExtras(CG_PESSOAS.col.filter(function(p){ return ativoEm(p,hj)&&at.indexOf(chaveNome(p.empresa))>=0; })).length;
+    tp.textContent=(+tp.dataset.n||0)+x; var ts=el('cgTotPs'); if(ts) ts.textContent='nas empresas ativas'+(x?' · com '+x+(x>1?' sócios':' sócio'):''); }
+}catch(e){ console.warn('sócios',e); } }
+(function(){
+  var _d=desenharCG, tentou=false; desenharCG=function(){ var r=_d.apply(this,arguments); socPintar();
+    if(!tentou&&socPode()&&CG_ABA==='empresas'){ tentou=true; socPronto().then(socPintar); } return r; };
+  /* Internos: ⚖️ já está no menu; "Segurança" passa a dizer o que abre (o pagamento do técnico fica em Custos adicionais) */
+  var _l=cxListaHtml; cxListaHtml=function(){ return _l.apply(this,arguments)
+    .replace(/<button type="button" class="ind-bt" onclick="dscAbrir\(\)"[^>]*>[^<]*<\/button>/,'')
+    .replace('>🦺 Segurança</button>','>🦺 ASO e NRs</button>'); };
+  /* entra no backup completo e na verificação de segurança */
+  if(BK_TABELAS.indexOf('dp_socios')<0) BK_TABELAS.push('dp_socios'); BK_NOMES.dp_socios='Sócios das empresas';
+  var st=document.createElement('style'); st.textContent='.soc-box{width:min(760px,100%)}.soc-box .empd-f>span{font-size:12px;color:var(--mut)}'+
+    '.soc-c{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px;background:rgba(255,255,255,.02)}.soc-t{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}.soc-t span{display:flex;gap:6px}'+
+    '.soc-g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px}.soc-g small{display:block;font-size:11.5px;color:var(--mut)}.soc-g button{all:unset;cursor:pointer;font-size:14px;overflow-wrap:anywhere}.soc-g button:hover{text-decoration:underline}.soc-g button:focus-visible{outline:2px solid #2f6fed}.soc-g i{font-style:normal;font-size:11px;opacity:.6}.soc-g em{font-size:13px;color:var(--mut2,var(--mut))}'+
+    '.soc-em{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:14px 0;font-size:13px}.soc-em>span{flex-basis:100%;font-size:12px;color:var(--mut)}.soc-em label{display:inline-flex;gap:6px;align-items:center;cursor:pointer}.soc-del{color:#ff8a84!important}'+
+    '@media(max-width:560px){.soc-g{grid-template-columns:1fr}}'; document.head.appendChild(st);
+})();
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v164'; })) NOVIDADES.unshift({v:'v164',gestora:true,data:'22/12/2026',itens:[
+  ['👥','Sócios das empresas','Cadastro geral → Empresas → 👥 Sócios: nome, CPF, nascimento, e-mail e telefone, com botão de copiar. Só você vê.'],
+  ['🧹','Internos sem repetição','Advertências e suspensões ficam só no menu. O botão Segurança agora se chama ASO e NRs.']
+]}); }catch(e){}
+</script>
+
+
+<script>
+/* ===================== v165 · SÓCIOS NOS TOTAIS E NOS ANIVERSÁRIOS + UM "GESTÃO" SÓ (EM TESTE) =====================
+   • Total de pessoas = CLT + PJ + sócios. Sócio que também é CLT ou PJ ativo conta uma vez só (compara CPF; sem CPF, o nome).
+   • Folha, VA/VT, turnover e as listas de Internos e PJ não mudam. Só a gestora lê os sócios, então só nas telas dela eles somam. */
+function socPronto(){
+  if(!socPode()) return Promise.resolve();
+  return Promise.all([socCarregar(),CADASTRO?null:carregarCadastro().catch(function(){}),
+    sb.from('dp_colaboradores').select('nome,cpf').then(function(r){ if(!r.error) SOC.col=r.data||[]; },function(){})
+  ]).then(function(){ if(SOC.erro) aviso('Não consegui ler os sócios agora: os totais estão sem eles.',true); });
+}
+/* nomes com que o sócio aparece nas fichas (CLT ou PJ) */
+function socNomesFicha(s){ var cp=soDig(s.cpf||''), k=chaveNome(s.nome||''), o={}; o[k]=1;
+  (SOC.col||[]).forEach(function(c){ var cc=soDig(c.cpf||''); if(cp&&cc===cp) o[chaveNome(c.nome||'')]=1; else if(cp&&cc&&cc!==cp&&chaveNome(c.nome||'')===k) delete o[k]; }); return o; }
+function socEhUm(s,l){ var o=socNomesFicha(s); return l.some(function(c){ return o[chaveNome(c.nome||'')]; }); }
+function socEmpAtivas(s){ var ids=socEmps(s); return ((CADASTRO&&CADASTRO.empresas)||(CG_EDIT&&CG_EDIT.empresas)||[]).filter(function(e){ return e.ativa!==false&&ids.indexOf(e.id)>=0; }).map(function(e){ return e.nome||''; }); }
+/* sócios que ainda não estão na lista de ativos recebida (e passam no filtro de empresa) */
+function socExtras(ativos,passa){ if(!socPode()||!SOC.l) return []; return SOC.l.filter(function(s){ var e=socEmpAtivas(s); return (passa?e.some(passa):e.length)&&!socEhUm(s,ativos); }); }
+function socTxt(n,sep){ return n?(sep||' · ')+n+(n>1?' sócios':' sócio'):''; }
+function socSoNaEmpresa(id){ var e=empdEmp(id)||{}, k=chaveNome(e.nome||''), hj=hoje(); if(!CG_PESSOAS) return 0;
+  var l=CG_PESSOAS.col.filter(function(c){ return ativoEm(c,hj)&&chaveNome(c.empresa)===k; }); return socDa(id).filter(function(s){ return !socEhUm(s,l); }).length; }
+/* aniversário: sai da lista dos sócios quem já aparece pela ficha (com nascimento preenchido) */
+function socNiver(cs){ var hj=hoje(), com=cs.filter(function(c){ return dataOk(c.nascimento)&&!(dataOk(c.data_desligamento)&&c.data_desligamento.slice(0,10)<=hj); });
+  return (SOC.l||[]).filter(function(s){ return dataOk(s.nascimento)&&socEmpAtivas(s).length&&!socEhUm(s,com); }).map(function(s){ return {__soc:s.id,nome:s.nome,nascimento:(''+s.nascimento).slice(0,10)}; }); }
+/* salvou um sócio: refaz os aniversariantes do Início */
+function socMudou(){ try{ if(NIVER.lista) niverDesenhar(NIVER.lista.filter(function(c){ return !c.__soc; })); }catch(e){} }
+
+/* ---------- menu: um "Gestão" só (em teste; Configurações → Gestão no menu volta ao jeito antigo) ---------- */
+(function(){
+  var K='gestao-junta';
+  function junta(){ try{ return localStorage.getItem(K)!=='0'; }catch(e){ return true; } }
+  function arr(){ try{
+    if(!EU||!EU.master) return; var nv=el('navGest'), gb=el('subsGest'), cfg=el('navCfg'), sc=el('subsCfg'), st=el('secGestao'); if(!nv||!gb||!cfg||!sc||!st) return;
+    var j=junta(), P=cfg.parentNode; document.body.classList.toggle('gst-junta',j);
+    var c=el('gstConf'); if(!c){ c=document.createElement('button'); c.type='button'; c.className='sub'; c.id='gstConf'; c.textContent='Confidencial'; c.onclick=function(){ abrir('confid'); }; gb.appendChild(c); }
+    c.classList.toggle('on',ATUAL==='confid');
+    var ref=cfg; if(gb.nextSibling!==ref||nv.nextSibling!==gb){ P.insertBefore(nv,ref); P.insertBefore(gb,ref); }
+    var t=el('gstModo'); if(!t){ t=document.createElement('button'); t.type='button'; t.className='sub'; t.id='gstModo'; t.onclick=function(){ try{ localStorage.setItem(K,junta()?'0':'1'); }catch(e){} arr(); aviso(junta()?'Gestão junta em um lugar só.':'Menu voltou ao jeito de antes.'); }; sc.appendChild(t); }
+    var tx='Gestão no menu: '+(j?'junta (tocar para separar)':'separada (tocar para juntar)'); if(t.textContent!==tx) t.textContent=tx;
+  }catch(e){ console.warn('gestão junta',e); } }
+  var s=document.createElement('style'); s.textContent='body.gst-junta #secGestao,body.gst-junta #navConf,body:not(.gst-junta) #gstConf{display:none!important}'; document.head.appendChild(s);
+  if(typeof menuOrganizar==='function'){ var _m=menuOrganizar; menuOrganizar=function(){ var r=_m.apply(this,arguments); arr(); return r; }; }
+  var _a=atualizarMenu; atualizarMenu=function(){ var r=_a.apply(this,arguments); arr(); return r; };
+  var n=0, tv=setInterval(function(){ arr(); if(++n>20) clearInterval(tv); },700);
+})();
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v165'; })) NOVIDADES.unshift({v:'v165',gestora:true,data:'22/12/2026',itens:[
+  ['👥','Sócios nos totais','O total de pessoas soma CLT, PJ e sócios. Sócio que também é funcionário conta uma vez só.'],
+  ['🎂','Aniversário dos sócios','Entram nos aniversariantes do mês, só para você.'],
+  ['📂','Um "Gestão" só no menu','Em teste. Para voltar: Configurações → Gestão no menu.']
 ]}); }catch(e){}
 </script>
 
