@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<meta name="central-versao" content="22/12/2026 · v165">
-<meta name="central-novidades" content="Ajustes no menu, nos totais de pessoas e nos aniversariantes.">
+<meta name="central-versao" content="22/12/2026 · v170">
+<meta name="central-novidades" content="Notas fiscais: a faixa dos cachês só aparece quando tem cachê.">
 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -9393,14 +9393,15 @@ function cobTel(){} /* faxina: substituída por versão nova mais abaixo */
 function cobProxima(){ var l=cobLista().filter(function(n){ return cobTel(n)&&!(COB.cobradas[n.id]&&(COB.cobradas[n.id].em||'').slice(0,10)===hoje()); }); if(!l.length){ aviso('Todo mundo da lista já foi cobrado hoje. ✓'); return; } cobUma(l[0].id); }
 function cobDesenhar(){
   var l=cobLista(), hj=hoje(), semTel=l.filter(function(n){ return !cobTel(n); }).length, hojeN=l.filter(function(n){ return COB.cobradas[n.id]&&(COB.cobradas[n.id].em||'').slice(0,10)===hj; }).length;
-  var h='<div class="imp-box" role="dialog" aria-label="Cobrar notas"><div class="imp-cab"><div><h2>📲 Cobrar notas fiscais em lote</h2><p>PJs e cachês que ainda não mandaram a nota, com vencimento em até <select class="sv-filtro" onchange="COB.dias=+this.value;cobDesenhar()">'+[3,5,7,10,15].map(function(d){ return '<option'+(d===COB.dias?' selected':'')+'>'+d+'</option>'; }).join('')+'</select> dias (e os atrasados).</p></div><button type="button" class="nm-b" onclick="el(\'cobOv\').classList.remove(\'on\')">✕</button></div>';
+  var h='<div class="imp-box" role="dialog" aria-label="Cobrar notas"><div class="imp-cab"><div><h2>📲 Cobrar notas fiscais em lote</h2><p>PJs e cachês que ainda não mandaram a nota, com vencimento em até <select class="sv-filtro" onchange="COB.dias=+this.value;cobDesenhar()">'+[3,5,7,10,15,30,60].map(function(d){ return '<option'+(d===COB.dias?' selected':'')+'>'+d+'</option>'; }).join('')+'</select> dias (e os atrasados).</p></div><button type="button" class="nm-b" onclick="el(\'cobOv\').classList.remove(\'on\')">✕</button></div>';
   h+='<div class="imp-kpis"><div class="warn"><b>'+l.length+'</b><span>notas a cobrar</span></div><div class="ok"><b>'+hojeN+'</b><span>já cobradas hoje</span></div><div'+(semTel?' class="info"':'')+'><b>'+semTel+'</b><span>sem telefone na ficha</span></div><div><b>'+l.filter(function(n){ return n.data_vencimento&&n.data_vencimento.slice(0,10)<hj; }).length+'</b><span>com pagamento atrasado</span></div></div>';
+  if(l.length) h+='<div class="pz-lote">'+nmPrazoCampo('')+'</div>';
   if(!l.length) h+='<div class="dm-vazio">Ninguém para cobrar nesse prazo. ✓</div>';
   else h+='<div class="cob-l">'+l.map(function(n){
     var p=nmPrest(n.colaborador_id), tel=cobTel(n), cb=COB.cobradas[n.id], dd=n.data_vencimento?diasAte(n.data_vencimento):null, hojeJa=cb&&(cb.em||'').slice(0,10)===hj;
     return '<div class="cob-i'+(hojeJa?' feito':'')+'"><div><b>'+esc(p.nome||'—')+'</b><small>'+(n.tipo==='cache'?'🎤 cachê':'🧾 serviço')+' · '+esc(nomeMes((''+n.mes_referencia).slice(0,7)).toLowerCase())+(parseFloat(n.valor)?' · '+moedaBR(nmLiquido(n)):'')+'</small></div>'+
       '<span class="cob-v '+(dd!==null&&dd<0?'atr':dd!==null&&dd<=2?'urg':'')+'">'+(n.data_vencimento?(dd<0?'atrasou '+(-dd)+'d':dd===0?'paga hoje':'paga em '+dd+'d')+'<small>'+esc(ddmm(n.data_vencimento))+'</small>':'sem data')+'</span>'+
-      '<span class="cob-h">'+(cb?'cobrado '+(cb.n>1?cb.n+'× · ':'')+'último '+esc(new Date(cb.em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})):'<i>ainda não cobrado</i>')+'</span>'+
+      '<span class="cob-h">'+(cb?'cobrado '+(cb.n>1?cb.n+'× · ':'')+'último '+esc(new Date(cb.em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))+esc(nmPrazoLinha(cb)):'<i>ainda não cobrado</i>')+'</span>'+
       (tel?'<button type="button" class="nm-b wa" onclick="cobUma(\''+n.id+'\')">📲 '+(hojeJa?'De novo':'Cobrar')+'</button>':'<button type="button" class="nm-b" disabled title="Cadastre o telefone na ficha">sem telefone</button>')+'</div>'; }).join('')+'</div>';
   h+='<div class="imp-rod"><span class="cx-nota" style="margin:0">Cada toque abre o WhatsApp da pessoa com a mensagem pronta (valor, tomador, descrição e data de pagamento).</span>'+(l.length?'<button type="button" class="nm-b pri" onclick="cobProxima()">📲 Cobrar o próximo</button>':'')+'</div></div>';
   modal2('cobOv',h);
@@ -35797,7 +35798,7 @@ function pagDesenhar(c){
 /* v163 · desconto na mensagem: as duas linhas só aparecem quando a nota tem desconto */
 function nmDescCampos(n){ var d=n&&nmDesct(n), x=n&&nmExtraN(n); if(!d||!parseFloat(n.valor)) return {desconto:'',valor_receber:''};
   return {desconto:moedaBR(d.v)+(nmDescMot(d)?' ('+nmDescMot(d)+')':''),valor_receber:moedaBR(nmLiquido(n))+(x?' (já com + '+moedaBR(x.v)+(x.m?' de '+x.m:' de extra')+')':'')}; }
-function nmCobMsg(n,vez){
+function nmCobMsg(n,vez,pz){
   var p=nmPrest(n.colaborador_id)||{}, t=nmTomador(n), prp=nmProporcional(n), em=nmEmissaoEsperada(n);
   var br=function(i){ return i?(''+i).slice(0,10).split('-').reverse().join('/'):''; };
   var primeiro=(''+(p.nome||'')).trim().split(/\s+/)[0]; primeiro=primeiro.charAt(0)+primeiro.slice(1).toLowerCase();
@@ -35810,24 +35811,26 @@ function nmCobMsg(n,vez){
     var venc=nmVencCerto(n), dd=venc?diasAte(venc):9;
     v.data_pagamento=nmPagTxt(n);
     v.prazo=dd<=0?'O pagamento é '+(dd===0?'hoje':'em '+nmPagTxt(n))+', então preciso dela o quanto antes, por favor.':'Consegue me mandar hoje? O pagamento é em '+nmPagTxt(n)+'.';
+    if(pz) v.prazo='⏰ *Preciso receber a nota até '+nmPrazoTxt(pz)+'.*'+(venc?' O pagamento é '+(dd===0?'hoje':'em '+nmPagTxt(n))+'.':'');
     msg=msgMontar('nf_cobranca',v);
   } else {
     v.data_pagamento=n.data_vencimento?br(nmVencCerto(n)):nmPagTxt(n); v.vez=vez+'ª';
     msg=msgMontar('nf_cobranca_2',v);
   }
   try{ if(typeof cobPixTroca==='function') msg=cobPixTroca(msg,n); }catch(e){}
-  return msg;
+  return pz?nmPrazoNaMsg(msg,pz):msg;
 }
 function nmWhats(id,vezEscolhida){
   var n=nmNota(id); if(!n) return;
   var c=nmCobrancas(id);
-  if(c&&!vezEscolhida&&!NM.__semEscolha) return nmCobEscolher(id,c);
+  if(!vezEscolhida&&!NM.__semEscolha) return nmCobEscolher(id,c||{n:0});
+  var pz=nmPrazoAtual();
   var vez=vezEscolhida||(c?(c.n||0)+1:1);
-  var msg=nmCobMsg(n,vez);
+  var msg=nmCobMsg(n,vez,pz);
   var tel=soDig(nmTelDe(n.colaborador_id)||''); if(tel.length===10||tel.length===11) tel='55'+tel;
   try{ navigator.clipboard&&navigator.clipboard.writeText&&navigator.clipboard.writeText(msg).catch(function(){}); }catch(e){}
   window.open((tel?'https://wa.me/'+tel:'https://wa.me/')+'?text='+encodeURIComponent(msg),'_blank');
-  var r=(COB.cobradas||{})[id]||{n:0}; r.n=vezEscolhida?vez:(r.n||0)+1; r.em=new Date().toISOString(); r.por=(EU&&EU.nome)||''; COB.cobradas=COB.cobradas||{}; COB.cobradas[id]=r;
+  var r=(COB.cobradas||{})[id]||{n:0}; r.pz=pz; r.ph=pz?nmHoraAtual():''; r.n=vezEscolhida?vez:(r.n||0)+1; r.em=new Date().toISOString(); r.por=(EU&&EU.nome)||''; COB.cobradas=COB.cobradas||{}; COB.cobradas[id]=r;
   kvGravar2('nf-cobrancas',COB.cobradas).then(function(){},function(){});
   setTimeout(function(){ try{ if(NM.tela!=='op') desenharNotasMes(); }catch(e){} try{ var o=el('cobOv'); if(o&&o.classList.contains('on')) cobDesenhar(); }catch(e){} },60);
   setTimeout(function(){ try{ if(typeof cobFichasAtualizar==='function') cobFichasAtualizar(); }catch(e){} },500);
@@ -35837,10 +35840,11 @@ function nmCobEscolher(id,c){
   var n=nmNota(id), p=n?nmPrest(n.colaborador_id):{}, prox=(c.n||0)+1, mx=Math.max(prox,3);
   var ov=el('vezOv'); if(!ov){ ov=document.createElement('div'); ov.id='vezOv'; ov.className='rec-ov'; document.body.appendChild(ov); ov.addEventListener('click',function(e){ if(e.target===ov) ov.classList.remove('on'); }); }
   var bt=function(v,tit,sub,pri){ return '<button type="button" class="nm-b'+(pri?' pri':'')+'" style="display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 14px;text-align:left;width:100%" onclick="nmCobrarVez(\''+id+'\','+v+')"><b>'+tit+'</b><small style="opacity:.8;font-weight:400">'+sub+'</small></button>'; };
-  var h='<div class="rec-box" style="width:min(440px,100%);margin-top:12vh"><div class="rec-hd"><div><b>📲 Qual cobrança você está fazendo?</b><small>'+esc(p.nome||'')+' · já cobrado '+c.n+'x'+(c.em?' · última em '+esc(ddmm((c.em||'').slice(0,10))):'')+'</small></div><button type="button" class="rec-x" onclick="el(\'vezOv\').classList.remove(\'on\')">✕</button></div>'+
-    '<div class="rec-bd" style="display:flex;flex-direction:column;gap:8px;padding:14px 20px 18px">'+bt(1,'1ª cobrança · mensagem inicial','"Preciso da sua nota fiscal…" (tom normal)',prox===1);
-  for(var v=2; v<=mx; v++) h+=bt(v,v+'ª cobrança'+(v===prox?' · sugerida':''),'"Ainda não recebi a sua nota…" · "Já é a '+v+'ª vez que te peço"',v===prox);
-  h+='<small style="color:var(--mut);margin-top:4px">O contador passa a ser a vez que você escolher.</small></div></div>';
+  if(c.pz&&c.pz>=hoje()){ NM.prazoNF=c.pz; NM.prazoH=c.ph||''; }
+  var h='<div class="rec-box" style="width:min(440px,100%);margin-top:12vh"><div class="rec-hd"><div><b>📲 Cobrar a nota fiscal</b><small>'+esc(p.nome||'')+(c.n?' · já cobrado '+c.n+'x'+(c.em?' · última em '+esc(nmQuando(c.em)):''):'')+'</small></div><button type="button" class="rec-x" onclick="el(\'vezOv\').classList.remove(\'on\')">✕</button></div>'+
+    '<div class="rec-bd" style="display:flex;flex-direction:column;gap:8px;padding:14px 20px 18px">'+nmPrazoCampo((n&&n.data_vencimento)||'')+(c.n?bt(1,'1ª cobrança · mensagem inicial','"Preciso da sua nota fiscal…" (tom normal)',false):'<button type="button" class="nm-b pri" style="padding:12px 14px" onclick="nmCobrarVez(\''+id+'\',1)">📲 Abrir o WhatsApp</button>');
+  if(c.n) for(var v=2; v<=mx; v++) h+=bt(v,v+'ª cobrança'+(v===prox?' · sugerida':''),'"Ainda não recebi a sua nota…" · "Já é a '+v+'ª vez que te peço"',v===prox);
+  h+=(c.n?'<small style="color:var(--mut);margin-top:4px">O contador passa a ser a vez que você escolher.</small>':'')+'</div></div>';
   ov.innerHTML=h; ov.classList.add('on');
 }
 /* cobrança em lote: sem perguntar, segue a próxima vez de cada um */
@@ -36161,7 +36165,7 @@ function afLinha(n,fila){
   var rc=(!n.numero&&typeof recDaNota==='function')?recDaNota(id):null, cb=(typeof nmCobrancas==='function')?nmCobrancas(id):null;
   var tp=n.tipo==='cache'?'🎤 Cachê de '+nomeMes((''+n.mes_referencia).slice(0,7)).toLowerCase():'🧾 Serviço';
   var info=[tp,afEmp(n)];
-  if(fila==='cobrar'&&cb) info.push('📲 cobrado '+cb.n+'x');
+  if((fila==='cobrar'||fila==='prox')&&cb) info.push('📲 cobrado '+cb.n+'x'+(cb.em?' · última em '+nmQuando(cb.em):'')+nmPrazoLinha(cb));
   if(fila==='cobrar'&&dd!==null&&dd<0) info.push('⏰ atrasada');
   if(fila==='prox'){ var c=nmDiaCobrar(n); if(c) info.push('cobrar em '+nm2Br(c).slice(0,5)); }
   if(fila==='pronto') info.push(n.numero&&n.numero!=='RECIBO'?'NF '+n.numero+(n.data_emissao?' de '+nm2Br(n.data_emissao).slice(0,5):''):(rc?'recibo '+(rc.num||''):'✍️ recibo assinado'));
@@ -36170,9 +36174,9 @@ function afLinha(n,fila){
   var abre="NM.abrindo=NM.abrindo==='"+id+"'?null:'"+id+"';desenharNotasMes()";
   var ac='';
   if(fila==='pronto') ac=tg("avfAbrir(['"+id+"'])",'🔔 Liberar','fin')+(n.numero&&n.numero!=='RECIBO'?tg("nmVoltarCobrar('"+id+"')",'↩','ghost','Voltar para cobrar'):'');
-  else if(fila==='cobrar') ac=tg("nmWhats('"+id+"')",cb?'📲 Cobrar de novo':'📲 Cobrar','wa')+tg("nmReciboDaNota('"+id+"')",'🧾','ghost','Sem NF: recibo de pagamento e quitação')+tg(abre,'✅ Chegou','pri');
+  else if(fila==='cobrar') ac=tg("nmWhats('"+id+"')",cb?'📲 Cobrar de novo':'📲 Cobrar','wa')+tg(abre,'✅ Chegou','pri')+tg("nmReciboDaNota('"+id+"')",'🧾 Gerar recibo','ghost','Sem NF: recibo de pagamento e quitação');
   else if(fila==='recibo') ac=tg("cx2Assinado('"+id+"')",'✍️ Assinado','pri','O recibo voltou assinado')+tg("nmReciboDaNota('"+id+"')",'🧾 Gerar','ghost','Gerar o recibo para assinar');
-  else if(fila==='prox') ac=tg(abre,'✅ Já chegou','ghost');
+  else if(fila==='prox') ac=tg("nmWhats('"+id+"')",cb?'📲 Cobrar de novo':'📲 Cobrar','wa','Cobrar agora, antes do dia previsto')+tg(abre,'✅ Já chegou','ghost')+tg("nmReciboDaNota('"+id+"')",'🧾 Gerar recibo','ghost','Sem NF: recibo de pagamento e quitação');
   var v=afValor(n);
   var h='<div class="af-row f-'+fila+(NM.abrindo===id?' aberto':'')+'" data-id="'+id+'">'+dt+'<span class="af-nm"><b>'+e(nmPrest(n.colaborador_id).nome||'—')+'</b><small>'+e(info.join(' · '))+'</small></span>'+
     '<span class="af-v">'+(v?R(v):'<i>sem valor</i>')+'</span><span class="af-ac">'+ac+'<button type="button" class="nm-mais" title="Mais opções" onclick="nmMais(\''+id+'\')">⋯</button></span></div>';
@@ -36228,7 +36232,7 @@ function afDesenhar(){
   h+=bloco('b-pr','🔔','Pronto para liberar','a NF chegou ou o recibo está assinado · libere ao Financeiro',F.pronto,'pronto',F.pronto.length>1?'<button type="button" class="nm2-b fin" onclick="avfAbrir('+ids(F.pronto)+')">🔔 Liberar todos ('+F.pronto.length+')</button>':'');
   h+=bloco('b-nf','📨','Cobrar NF','a nota ainda não chegou · cobre ou registre quando chegar',F.cobrar,'cobrar',F.cobrar.length>1?'<button type="button" class="nm2-b wa" onclick="cobAbrir()">📲 Cobrar em lote</button>':'');
   h+=bloco('b-rc','🧾','Recibo para assinar','não emitem NF · quando o recibo voltar assinado, ✍️ Assinado',F.recibo,'recibo',F.recibo.length>1?'<button type="button" class="nm2-b pri" onclick="cx2Assinado('+ids(F.recibo)+')">✍️ Todos assinados</button>':'');
-  if(F.prox.length) h+='<details class="af-prox"'+(NM.verProx?' open':'')+' ontoggle="NM.verProx=this.open"><summary>⚪ Próximas <em>'+F.prox.length+'</em> <small>serviço · ainda não chegou o dia de cobrar</small></summary>'+F.prox.map(function(n){ return afLinha(n,'prox'); }).join('')+'</details>';
+  if(F.prox.length) h+='<details class="af-prox"'+(NM.verProx?' open':'')+' ontoggle="NM.verProx=this.open"><summary>⚪ Próximas <em>'+F.prox.length+'</em> <small>serviço · o dia de cobrar ainda não chegou, mas você pode cobrar quando quiser</small></summary>'+(F.prox.length>1?'<div class="af-plote"><button type="button" class="nm2-b wa sm" onclick="cobAbrirProx()">📲 Cobrar em lote</button></div>':'')+F.prox.map(function(n){ return afLinha(n,'prox'); }).join('')+'</details>';
   bx.innerHTML=h;
 }
 /* Conferência do cachê: só a conta OP × lançado e o resumo por empresa (as filas ficam em "A fazer") */
@@ -39551,6 +39555,7 @@ function cxpdGerar(){
 
 function cxlPintar(){
   var box=el('cxlBox'); if(!box) return;
+  if(box.previousElementSibling&&box.previousElementSibling.classList.contains('af-bar')) return cxlPintarAF(box);
   var M=cxlMes(); box.innerHTML=cxlHtml(M);
   var c=CXL.cache[M];
   if(!c||!c.ok||Date.now()-c.t>=45000) cxlCarregar(M).then(function(){ var b=el('cxlBox'); if(b&&cxlMes()===M) b.innerHTML=cxlHtml(M); });
@@ -44514,6 +44519,90 @@ try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v=
   ['👥','Sócios nos totais','O total de pessoas soma CLT, PJ e sócios. Sócio que também é funcionário conta uma vez só.'],
   ['🎂','Aniversário dos sócios','Entram nos aniversariantes do mês, só para você.'],
   ['📂','Um "Gestão" só no menu','Em teste. Para voltar: Configurações → Gestão no menu.']
+]}); }catch(e){}
+</script>
+
+
+<script>
+/* v166 · 📲 COBRAR A NF EM QUALQUER DIA: "Próximas" também tem Cobrar (linha e lote).
+   A regra do dia de cobrar não muda: na data, a nota continua subindo sozinha para "Cobrar NF". */
+function cobAbrirProx(){
+  var mx=0; ((NM.dados||{}).abertas||[]).forEach(function(n){ if(afFila(n)==='prox') mx=Math.max(mx,diasAte(n.data_vencimento)); });
+  COB.dias=[3,5,7,10,15,30,60].find(function(d){ return d>=mx; })||60; cobAbrir();
+}
+(function(){ var st=document.createElement('style'); st.textContent='.af-plote{display:flex;justify-content:flex-end;padding:8px 16px;border-top:1px solid var(--line)}'; document.head.appendChild(st); })();
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v166'; })) NOVIDADES.unshift({v:'v166',data:'22/12/2026',itens:[
+  ['📲','Cobrar a NF em qualquer dia','Em Notas fiscais → Próximas agora tem 📲 Cobrar em cada linha e Cobrar em lote. O dia previsto de cobrança continua igual.']
+]}); }catch(e){}
+</script>
+
+
+<script>
+/* v167 · ⏰ PRAZO PARA MANDAR A NF: escolhido na hora de cobrar (uma pessoa ou lote). Vazio = mensagem de sempre.
+   Fica guardado na cobrança (kv 'nf-cobrancas' → pz) e aparece na linha da nota. */
+function nmPrazoAtual(){ var p=NM.prazoNF||''; return dataOk(p)&&p>=hoje()?p:''; }
+function nmHoraAtual(){ return /^([01]\d|2[0-3]):[0-5]\d$/.test(NM.prazoH||'')?NM.prazoH:''; }
+function nmHoraTxt(h){ if(!h) return ''; var a=+h.slice(0,2), m=h.slice(3); return (a===1?'à ':'às ')+a+'h'+(m==='00'?'':m); }
+function nmAgoraHM(){ var d=new Date(); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
+function nmQuando(em){ var d=new Date(em); return ddmm(isoLocal(d))+' às '+('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
+function nmPrazoLinha(cb){ if(!cb||!cb.pz) return ''; var v=cb.pz<hoje()||(cb.pz===hoje()&&cb.ph&&cb.ph<nmAgoraHM()); return (v?' · ⏰ prazo venceu em ':' · ⏰ prazo ')+ddmm(cb.pz)+(cb.ph?' '+nmHoraTxt(cb.ph):''); }
+function nmPrazoTxt(p){ var hj=hoje(), dm=ddmm(p), h=nmHoraAtual(), t=p===hj?'hoje':(p===somaDias(hj,1)?'amanhã':['domingo','segunda-feira','terça-feira','quarta-feira','quinta-feira','sexta-feira','sábado'][new Date(p+'T12:00:00').getDay()]);
+  return t+' ('+dm+')'+(h?' '+nmHoraTxt(h):''); }
+/* garante o prazo em qualquer modelo de mensagem (inclusive os que ela editou) e tira o "manda hoje" que ficaria contraditório */
+function nmPrazoNaMsg(m,p){ var t=nmPrazoTxt(p);
+  if(m.indexOf('até '+t)>=0) return m;
+  var fr='⏰ *Preciso receber a nota até '+t+'.*', n=m.replace(/(?:Me manda|Consegue me mandar|Pode me mandar|Me mande|Me envia) hoje[^?.!\n]*[?.!]/i,fr); if(n!==m) return n;
+  var i=m.lastIndexOf('Obrigad'); if(i<0) return m+'\n\n'+fr; var l=m.lastIndexOf('\n',i)+1; return m.slice(0,l)+fr+'\n'+m.slice(l); }
+function nmPrazoAviso(p,venc){ if(!p) return 'Sem prazo: vai a mensagem de sempre.'; if(!dataOk(p)||p<hoje()) return '⚠️ Data que já passou: não entra na mensagem.';
+  var a='Na mensagem: "Preciso receber a nota até '+nmPrazoTxt(p)+'."'; venc=(venc||'').slice(0,10);
+  if(p===hoje()&&nmHoraAtual()&&nmHoraAtual()<nmAgoraHM()) a+=' ⚠️ Esse horário já passou.'; if(venc&&p>venc) a+=' ⚠️ É depois do pagamento ('+ddmm(venc)+').'; else if(!diaUtilBancario(p)) a+=' ⚠️ Não é dia útil.'; return a; }
+function nmPrazoCampo(venc){ var p=nmPrazoAtual(), hj=hoje(); venc=(venc||'').slice(0,10);
+  var b=function(v,t){ return '<button type="button" class="nm-b'+(p===v?' on':'')+'" data-v="'+v+'" onclick="nmPrazoSet(this,this.dataset.v)">'+t+'</button>'; };
+  return '<div class="pz-cx" data-venc="'+esc(venc)+'"><b>⏰ Prazo para mandar a nota</b><div>'+b('','Sem prazo')+b(hj,'Hoje')+b(somaDias(hj,1),'Amanhã')+
+    '<input type="date" class="nm-in sv-filtro" aria-label="Escolher a data do prazo" min="'+hj+'" value="'+p+'" onchange="nmPrazoSet(this,this.value)"><label class="pz-h">às <input type="time" class="nm-in sv-filtro" aria-label="Horário do prazo (opcional)" title="Horário (opcional)" value="'+(p?nmHoraAtual():'')+'" onchange="nmPrazoHora(this)"></label></div><small>'+esc(nmPrazoAviso(p,venc))+'</small></div>'; }
+/* só o horário, sem data: vale para hoje (ou amanhã, se a hora já passou) */
+function nmPrazoHora(x){ NM.prazoH=x.value||''; var p=nmPrazoAtual(); if(!p&&NM.prazoH) p=NM.prazoH>nmAgoraHM()?hoje():somaDias(hoje(),1); nmPrazoSet(x,p); }
+function nmPrazoSet(x,v){ var c=x.closest('.pz-cx'); NM.prazoNF=v||''; if(!v){ NM.prazoH=''; c.querySelector('input[type=time]').value=''; } c.querySelector('input[type=date]').value=v||'';
+  c.querySelectorAll('button.nm-b').forEach(function(b){ b.classList.toggle('on',b.dataset.v===(v||'')); }); c.querySelector('small').textContent=nmPrazoAviso(v,c.dataset.venc); }
+(function(){ var st=document.createElement('style'); st.textContent='.pz-cx{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:4px}.pz-cx>b{font-size:13px}.pz-cx>div{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 6px}.pz-cx>div .nm-b.on{border-color:#e10600;background:rgba(225,6,0,.16)}.pz-cx input{width:auto;min-width:140px;flex:1}.pz-cx small{color:var(--mut);font-size:12px}.pz-cx .data-br-wrap{width:170px!important}.pz-cx .pz-h{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mut)}.pz-cx .pz-h input{min-width:104px;flex:none;color-scheme:dark}.pz-lote{margin:10px 0}.pz-lote input{flex:0 1 170px}'; document.head.appendChild(st); })();
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v167'; })) NOVIDADES.unshift({v:'v167',data:'22/12/2026',itens:[
+  ['⏰','Prazo na cobrança da NF','Ao tocar em 📲 Cobrar, escolha até quando a pessoa precisa mandar a nota. Vale também para Cobrar em lote.']
+]}); }catch(e){}
+</script>
+
+
+<script>
+/* v168 · 🧾 Gerar recibo também em "Próximas" (antes só em "Cobrar NF") */
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v168'; })) NOVIDADES.unshift({v:'v168',data:'22/12/2026',itens:[
+  ['🧾','Gerar recibo em qualquer dia','Em Notas fiscais, o botão 🧾 Gerar recibo agora aparece também em Próximas.']
+]}); }catch(e){}
+</script>
+
+
+<script>
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v169'; })) NOVIDADES.unshift({v:'v169',data:'22/12/2026',itens:[
+  ['🕐','Horário na cobrança da NF','No prazo dá para colocar a hora (ex.: até amanhã às 12h). A linha da nota também mostra a hora da última cobrança.']
+]}); }catch(e){}
+</script>
+
+
+<script>
+/* v170 · 💰 "Cachês" em A FAZER só aparece quando há o que mostrar:
+   mês de trabalho com OP; senão, o mês anterior se ainda faltar liberar; senão, a faixa some.
+   Na tela 📥 Ordens de Pagamento continua sempre, com a escolha do mês. */
+function cxlPintarAF(box){
+  var auto=cxMesTrab(), quer=CXL.M, ms=quer?[quer]:[auto,nmSomaMes(auto,-1)];
+  Promise.all(ms.map(function(m){ var c=CXL.cache[m]; return c&&c.ok&&Date.now()-c.t<45000?c:cxlCarregar(m); })).then(function(){
+    var b=el('cxlBox'); if(b!==box||CXL.M!==quer) return;
+    if(quer){ var q=cxlCalc(quer); if(q&&!q.ops.length){ aviso('Não há OP de cachê em '+nomeMes(quer).toLowerCase()+'.'); CXL.M=''; return cxlPintarAF(box); } box.innerHTML=cxlHtml(quer); return; }
+    var a=cxlCalc(ms[0]), p=cxlCalc(ms[1]);
+    if(!a||a.ops.length) box.innerHTML=cxlHtml(ms[0]);            // tem OP (ou não conseguiu ler: mostra o aviso)
+    else if(p&&p.ops.length&&p.tot.falta>=0.01) box.innerHTML=cxlHtml(ms[1]);
+    else box.innerHTML='';
+  });
+}
+try{ if(typeof NOVIDADES!=='undefined'&&!NOVIDADES.some(function(n){ return n.v==='v170'; })) NOVIDADES.unshift({v:'v170',data:'22/12/2026',itens:[
+  ['🧹','Faixa dos cachês só quando precisa','Em Notas fiscais → A fazer, ela some no mês sem OP. Os outros meses ficam em 📥 Ordens de Pagamento.']
 ]}); }catch(e){}
 </script>
 
